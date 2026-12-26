@@ -245,6 +245,17 @@
   .rel-down { color:var(--green); font-size:11px; font-weight:600; }
   .rel-nd { color:var(--text3); font-size:11px; }
   .rel-nota { font-size:11px; color:var(--text3); line-height:1.5; margin:10px 2px; }
+  .rel-legs { display:flex; flex-wrap:wrap; gap:6px 12px; margin-top:8px; }
+  .rel-leg { display:inline-flex; align-items:center; gap:5px; font-size:11px; color:var(--text2); }
+  .rel-leg i { width:10px; height:10px; border-radius:2px; display:inline-block; }
+  .rel-scroll { overflow-x:auto; -webkit-overflow-scrolling:touch; margin:0 -4px; }
+  .rel-mx { border-collapse:collapse; font-size:11px; min-width:640px; width:100%; }
+  .rel-mx th, .rel-mx td { padding:6px 5px; text-align:right; border-bottom:1px solid var(--border); white-space:nowrap; }
+  .rel-mx thead th { color:var(--text3); font-size:10px; text-transform:uppercase; }
+  .rel-mx tbody th { text-align:left; position:sticky; left:0; background:var(--surface); font-weight:600; max-width:120px; overflow:hidden; text-overflow:ellipsis; z-index:1; }
+  .rel-mx td.nd { color:var(--text3); }
+  .rel-mx td.tt { font-weight:700; }
+  .rel-mx tr.tot th, .rel-mx tr.tot td { font-weight:700; border-top:2px solid var(--border); }
   .rel-mes { display:grid; grid-template-columns:34px 1fr 74px; gap:8px; align-items:center; font-size:12px; padding:4px 0; }
   .rel-mes b { text-align:right; font-size:12px; }
   .rel-dual { position:relative; height:16px; }
@@ -401,7 +412,7 @@ const CARTOES = {
 };
 
 const CATEGORIAS = [
-  {group:'Mercado', items:['Básico','Besteiras','Padaria','Hortifruti']},
+  {group:'Mercado', items:['Básico','Padaria','Hortifruti']},
   {group:'Comida na Rua', items:['Lanche','Almoço','Destaque','Besteiras']},
   {group:'Carro', items:['Gasolina','Manutenção','Outros']},
   {group:'Pessoal', items:['Tiago','Danielle','Henrique','Lia Rosa']},
@@ -413,6 +424,16 @@ const CATEGORIAS = [
 const TITULARES = ['Tiago','Danielle','Henrique','Lia Rosa','Família'];
 
 const KEY = 'gestor_tiago_v3';
+
+// Cartões cancelados ficam "arquivados": somem das telas de uso (lançar, planejar), mas o histórico
+// continua nos relatórios e o cartão continua aparecendo enquanto ainda tiver fatura/parcela a pagar.
+function cartaoArquivado(k) { return !!(D && D.config && (D.config.cartoesArquivados||[]).includes(k)); }
+function cartoesAtivosKeys() { return Object.keys(CARTOES).filter(k => !cartaoArquivado(k)); }
+function cartaoTemSaldo(k) {
+  const fa = getFaturaAbertaCartao(k);
+  return D.gastos.some(g => g.cartao === k && getParcelas(g).some(p => p.fk >= fa && p.val > 0));
+}
+function cartoesVisiveisKeys() { return Object.keys(CARTOES).filter(k => !cartaoArquivado(k) || cartaoTemSaldo(k)); }
 
 // ============================================================
 // FIREBASE — sincronização em tempo real entre dispositivos
@@ -452,9 +473,13 @@ function normD() {
   if (!Array.isArray(D.aportes)) D.aportes = [];
   if (!Array.isArray(D.avista)) D.avista = [];   // Pix/débito/dinheiro (saem direto da conta)
   if (!Array.isArray(D.dividas)) D.dividas = []; // financiamentos/empréstimos
+  // "Besteiras" existia em Mercado e em Comida na Rua: ficou só em Comida na Rua
+  D.gastos.forEach(g => { if (g.categoria === 'Mercado - Besteiras') g.categoria = 'Comida na Rua - Besteiras'; });
+  D.avista.forEach(g => { if (g.categoria === 'Mercado - Besteiras') g.categoria = 'Comida na Rua - Besteiras'; });
   if (!D.caixa || typeof D.caixa !== 'object') D.caixa = {};
   D.caixa = { saldo:null, data:null, ts:null, historico:[], pagos:{}, ...D.caixa };
   D.config = { ...CFG_PADRAO, ...(D.config || {}) };
+  if (!Array.isArray(D.config.cartoesArquivados)) D.config.cartoesArquivados = [];
 }
 let D = {gastos:[], faturas:[]};
 try { const r = localStorage.getItem(KEY); if(r) D = JSON.parse(r); } catch(e){}
@@ -661,7 +686,7 @@ function renderHome() {
   let totalGeral=0, totalIgui=0, countIgui=0;
   // Coleta a fatura aberta de cada cartão
   const faturasAbertasPorCartao = {};
-  Object.keys(CARTOES).forEach(k => {
+  cartoesVisiveisKeys().forEach(k => {
     faturasAbertasPorCartao[k] = getFaturaAbertaCartao(k);
     totalGeral += getTotaisFatura(k, faturasAbertasPorCartao[k]).total;
   });
@@ -699,7 +724,7 @@ function renderHome() {
 
   // Cartões
   let cartoesHtml = '';
-  Object.entries(CARTOES).forEach(([k,c]) => {
+  cartoesVisiveisKeys().map(k=>[k,CARTOES[k]]).forEach(([k,c]) => {
     const fk = getFaturaAbertaCartao(k);
     const {total} = getTotaisFatura(k,fk);
     let fd;
@@ -767,7 +792,7 @@ function renderHome() {
 // LANÇAR
 function renderLancar() {
   if (lancarModo==='avista' && !editId) { renderLancarAvista(); return; }
-  const catOpts = CATEGORIAS.map(g=>`<optgroup label="${g.group}">${g.items.map(i=>`<option value="${g.group} - ${i}">${i}</option>`).join('')}</optgroup>`).join('');
+  const catOpts = CATEGORIAS.map(g=>`<optgroup label="${g.group}">${g.items.map(i=>`<option value="${g.group} - ${i}">${g.group} › ${i}</option>`).join('')}</optgroup>`).join('');
   const titOpts = TITULARES.map(t=>`<option value="${t}">${t}</option>`).join('');
   const g = editId ? D.gastos.find(x=>x.id===editId) : null;
 
@@ -779,7 +804,7 @@ function renderLancar() {
       <div><label class="field-label">Cartão *</label>
         <select id="f-cartao">
           <option value="">Selecione...</option>
-          ${Object.entries(CARTOES).map(([k,c])=>`<option value="${k}" ${g&&g.cartao===k?'selected':''}>${c.emoji} ${c.nome}</option>`).join('')}
+          ${Object.keys(CARTOES).filter(k=>!cartaoArquivado(k)||(g&&g.cartao===k)).map(k=>{const c=CARTOES[k];return `<option value="${k}" ${g&&g.cartao===k?'selected':''}>${c.emoji} ${c.nome}${cartaoArquivado(k)?' (cancelado)':''}</option>`}).join('')}
         </select>
       </div>
     </div>
@@ -956,7 +981,7 @@ function renderGastos() {
       </div>
       <div class="filter-row" id="fil-cartao-row">
         <button class="filter-chip active" onclick="setFil('c','')">Todos</button>
-        ${Object.entries(CARTOES).map(([k,c])=>`<button class="filter-chip" onclick="setFil('c','${k}')">${c.emoji} ${c.nome.split(' ')[0]}</button>`).join('')}
+        ${Object.entries(CARTOES).map(([k,c])=>`<button class="filter-chip" onclick="setFil('c','${k}')">${c.emoji} ${c.nome.split(' ')[0]}${cartaoArquivado(k)?' ⊘':''}</button>`).join('')}
       </div>
       <div id="fil-mes-row" class="filter-row"></div>
       <details id="gastos-extra" class="extra-filtros">
@@ -1328,7 +1353,7 @@ function renderFatTab() {
     });
     el.innerHTML = html||'<div class="empty">Nenhum lançamento nos próximos meses.</div>';
   } else if(faturasTab==='fechar') {
-    const carOpts = Object.entries(CARTOES).map(([k,c])=>`<option value="${k}">${c.emoji} ${c.nome}</option>`).join('');
+    const carOpts = cartoesVisiveisKeys().map(k=>`<option value="${k}">${CARTOES[k].emoji} ${CARTOES[k].nome}</option>`).join('');
     el.innerHTML = `
       <div class="card">
         <div class="card-title" style="margin-bottom:4px">🔍 Monitorar / Fechar fatura</div>
@@ -1449,7 +1474,7 @@ function fecharFatura() {
 // e guardar uma lista de "quero comprar" para não esquecer e comparar opções de parcelamento.
 
 function renderPlanejar(el) {
-  const carOpts = Object.entries(CARTOES).map(([k,c])=>`<option value="${k}">${c.emoji} ${c.nome}</option>`).join('');
+  const carOpts = cartoesAtivosKeys().map(k=>`<option value="${k}">${CARTOES[k].emoji} ${CARTOES[k].nome}</option>`).join('');
   const itensHtml = D.planejados.length ? D.planejados.map(p => {
     const sim = simularItem(p);
     const impacto = sim.map(parc => {
@@ -1867,6 +1892,13 @@ function renderMais() {
 
       <button class="btn btn-secondary" style="margin-top:4px;font-size:13px" onclick="gerarPDFFinalMes()">🧮 Relatório final do mês (fixos + cartão)</button>
       <p style="font-size:11px;color:var(--text3);margin:4px 0 0 2px">Junta contas fixas e cartão · inclui prévia dos próximos meses</p>
+    </div>
+
+    <div class="card">
+      <div class="card-title">💳 Meus cartões</div>
+      <p style="font-size:13px;color:var(--text2);margin-bottom:10px;line-height:1.5">Cartão cancelado? Arquive: ele some do Lançar e do Planejar, o histórico continua nos relatórios, e ele só aparece em Início/Faturas enquanto houver fatura ou parcela a pagar.</p>
+      ${Object.entries(CARTOES).map(([k,c])=>`<div class="linha"><div style="min-width:0"><div style="font-size:14px;font-weight:600">${c.emoji} ${c.nome}</div><div style="font-size:12px;color:var(--text3)">${cartaoArquivado(k)?('Arquivado'+(cartaoTemSaldo(k)?' · ainda há fatura/parcelas a pagar':'')):'Ativo'} · vence dia ${c.venc}</div></div><button class="filter-chip" onclick="alternarCartao('${k}')">${cartaoArquivado(k)?'Reativar':'Arquivar'}</button></div>`).join('')}
+      <p style="font-size:11px;color:var(--text3);margin-top:10px">Cartão novo? Me passe o nome, vencimento, dia de fechamento e quem usa, que eu cadastro e publico.</p>
     </div>
 
     <div class="card">
@@ -3220,7 +3252,7 @@ function toggleLancarHTML() {
 function setLancarModo(m) { lancarModo = m; editId = null; renderLancar(); }
 
 function renderLancarAvista() {
-  const catOpts = CATEGORIAS.map(g=>`<optgroup label="${g.group}">${g.items.map(i=>`<option value="${g.group} - ${i}">${i}</option>`).join('')}</optgroup>`).join('');
+  const catOpts = CATEGORIAS.map(g=>`<optgroup label="${g.group}">${g.items.map(i=>`<option value="${g.group} - ${i}">${g.group} › ${i}</option>`).join('')}</optgroup>`).join('');
   const titOpts = TITULARES.map(t=>`<option value="${t}">${t}</option>`).join('');
   const lista = (D.avista||[]).slice().sort((a,b)=>(b.criadoEm||'').localeCompare(a.criadoEm||'')).slice(0,8);
   const sim = simularCaixa();
@@ -3439,6 +3471,66 @@ function relAnosOpts() {
   return [...set].sort().reverse().map(a=>`<option value="${a}" ${REL.ano===a?'selected':''}>${a}</option>`).join('');
 }
 
+const REL_CORES = ['#2f6f4f','#c98a1b','#3b6ea5','#b5483a','#7a5aa6','#2a9d9d','#9aa0a8'];
+const relNome = (dim,k) => dim==='cat' ? String(k).replace(' - ',' › ') : k;
+const relK = v => v>=10000 ? Math.round(v/1000)+'k' : v>=1000 ? (v/1000).toFixed(1).replace('.',',')+'k' : String(Math.round(v));
+function relDrill(dim,k) {
+  if (dim==='grupo') REL.escopo = 'grp:'+k; else if (dim==='cat') REL.escopo = 'cat:'+k; else if (dim==='seg') REL.escopo = 'seg:'+k; else return;
+  REL.dim = 'auto'; renderRelatorios(); window.scrollTo(0,0);
+}
+function relChips() {
+  const atual = REL.escopo.split(':'); const grp = atual[0]==='grp' ? atual.slice(1).join(':') : atual[0]==='cat' ? atual.slice(1).join(':').split(' - ')[0] : '';
+  const chip = (lbl, esc, on) => `<button class="filter-chip ${on?'active':''}" onclick="REL.escopo='${esc.replace(/'/g,"\\'")}';REL.dim='auto';renderRelatorios()">${escH(lbl)}</button>`;
+  return `<div class="filter-row" style="margin-bottom:10px">${chip('Tudo','all',REL.escopo==='all')}${CATEGORIAS.map(g=>chip(g.group,'grp:'+g.group,grp===g.group)).join('')}${chip('Fixos','seg:'+SEG_FIXOS,REL.escopo==='seg:'+SEG_FIXOS)}</div>`;
+}
+// Colunas empilhadas por mês (ano): cada cor é uma categoria/subcategoria; o traço marca o mesmo mês do ano anterior
+function relChartAno(r) {
+  const keys = r.linhas.map(l=>l.k), top = keys.slice(0,6), rest = keys.slice(6);
+  const series = top.map((k,i)=>({k, cor:REL_CORES[i], vals:r.grpMes.map(g=>g[k]||0)}));
+  if (rest.length) series.push({k:'Outras', cor:REL_CORES[6], vals:r.grpMes.map(g=>rest.reduce((s,k)=>s+(g[k]||0),0))});
+  const W=360,H=220,pl=4,pr=4,pt=20,pb=22, iw=W-pl-pr, ih=H-pt-pb, step=iw/12, bw=step*0.64;
+  const max = Math.max(1,...r.totais,...r.totaisAp)*1.06;
+  let svg = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;color:var(--text2)" role="img" aria-label="Gastos por mês">`;
+  svg += `<line x1="${pl}" x2="${W-pr}" y1="${H-pb}" y2="${H-pb}" stroke="currentColor" opacity=".3"/>`;
+  r.meses.forEach((m,i)=>{
+    const cx = pl+step*i+step/2, tem = relTemDados(m)||m===mesAtual();
+    let y = H-pb;
+    series.forEach(sr=>{ const h = sr.vals[i]/max*ih; if (h>0.2) { y -= h; svg += `<rect x="${(cx-bw/2).toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" fill="${sr.cor}"><title>${escH(relNome(r.dim,sr.k))}: ${R(sr.vals[i],0)}</title></rect>`; } });
+    if (tem && r.totais[i]>0) svg += `<text x="${cx.toFixed(1)}" y="${(y-3).toFixed(1)}" font-size="8" text-anchor="middle" fill="currentColor">${relK(r.totais[i])}</text>`;
+    if (relTemDados(r.mesesAp[i]) && r.totaisAp[i]>0) { const ya = H-pb-r.totaisAp[i]/max*ih; svg += `<line x1="${(cx-bw/2-2).toFixed(1)}" x2="${(cx+bw/2+2).toFixed(1)}" y1="${ya.toFixed(1)}" y2="${ya.toFixed(1)}" stroke="#d33" stroke-width="2"/>`; }
+    svg += `<text x="${cx.toFixed(1)}" y="${H-7}" font-size="9" text-anchor="middle" fill="currentColor" opacity="${tem?1:.4}">${MESES_ABREV[i]}</text>`;
+  });
+  svg += '</svg>';
+  const leg = series.map(sr=>`<span class="rel-leg"><i style="background:${sr.cor}"></i>${escH(relNome(r.dim,sr.k))}</span>`).join('') + `<span class="rel-leg"><i style="background:#d33;height:3px"></i>mesmo mês ${r.ap}</span>`;
+  return svg + `<div class="rel-legs">${leg}</div>`;
+}
+// Colunas lado a lado por categoria (mês): ano anterior · mês anterior · mês atual
+function relChartMes(r) {
+  const itens = r.linhas.slice(0,8); if (!itens.length) return '';
+  const W=360,H=230,pl=4,pr=4,pt=18,pb=62, iw=W-pl-pr, step=iw/itens.length, bw=Math.min(14, step/4);
+  const max = Math.max(1,...itens.map(l=>Math.max(l.v,l.a,l.aa)))*1.08, ih=H-pt-pb;
+  let svg = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;color:var(--text2)" role="img" aria-label="Categorias do mês">`;
+  svg += `<line x1="${pl}" x2="${W-pr}" y1="${H-pb}" y2="${H-pb}" stroke="currentColor" opacity=".3"/>`;
+  itens.forEach((l,i)=>{
+    const cx = pl+step*i+step/2;
+    const barras = [[r.temAA?l.aa:null,'#c9ced6','ano ant.'],[r.temAnt?l.a:null,'#9bb3d1','mês ant.'],[l.v,REL_CORES[0],'mês']];
+    barras.forEach(([v,cor,nome],j)=>{ if (v===null) return; const h=v/max*ih, x=cx+(j-1)*(bw+1)-bw/2;
+      svg += `<rect x="${x.toFixed(1)}" y="${(H-pb-h).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(h,0).toFixed(1)}" fill="${cor}"><title>${escH(relNome(r.dim,l.k))} (${nome}): ${R(v,0)}</title></rect>`;
+      if (j===2 && v>0) svg += `<text x="${(x+bw/2).toFixed(1)}" y="${(H-pb-h-3).toFixed(1)}" font-size="8" text-anchor="middle" fill="currentColor">${relK(v)}</text>`; });
+    const nome = relNome(r.dim,l.k).split(' › ').pop(); const t = nome.length>13 ? nome.slice(0,12)+'…' : nome;
+    svg += `<text transform="translate(${cx.toFixed(1)},${H-pb+8}) rotate(40)" font-size="9" fill="currentColor">${escH(t)}</text>`;
+  });
+  svg += '</svg>';
+  return svg + `<div class="rel-legs"><span class="rel-leg"><i style="background:#c9ced6"></i>mesmo mês ${Number(r.m.slice(0,4))-1}</span><span class="rel-leg"><i style="background:#9bb3d1"></i>mês anterior</span><span class="rel-leg"><i style="background:${REL_CORES[0]}"></i>${mesNomeLongo(r.m)}</span></div>`;
+}
+// Tabela categoria × mês (rolagem lateral)
+function relMatrizAno(r) {
+  const cel = (v,tem) => !tem ? '<td class="nd">–</td>' : `<td>${v>0.5?Math.round(v).toLocaleString('pt-BR'):'·'}</td>`;
+  const linhas = r.linhas.map(l=>{ const vals = r.grpMes.map(g=>g[l.k]||0); return `<tr><th>${escH(relNome(r.dim,l.k))}</th>${vals.map((v,i)=>cel(v,relTemDados(r.meses[i])||r.meses[i]===mesAtual())).join('')}<td class="tt">${Math.round(l.v).toLocaleString('pt-BR')}</td></tr>`; }).join('');
+  const tot = `<tr class="tot"><th>Total</th>${r.totais.map((v,i)=>cel(v,relTemDados(r.meses[i])||r.meses[i]===mesAtual())).join('')}<td class="tt">${Math.round(r.totalAno).toLocaleString('pt-BR')}</td></tr>`;
+  return `<div class="rel-scroll"><table class="rel-mx"><thead><tr><th></th>${MESES_ABREV.map(m=>`<th>${m}</th>`).join('')}<th>Ano</th></tr></thead><tbody>${linhas}${tot}</tbody></table></div>`;
+}
+
 function relCalcMes() {
   const m = REL.mes, ant = mesMais(m,-1), aa = mesMais(m,-12);
   const dim = relDimAtual();
@@ -3465,15 +3557,20 @@ function relCalcAno() {
   const totalApMesmos = idxs.reduce((s,i)=>s+totaisAp[i],0);
   const temAp = idxs.some(i=>relTemDados(mesesAp[i]));
   const gAno = {}, gAp = {}, picos = {};
+  const grpMes = porMes.map(l => relAgrupar(l, dim));
   idxs.forEach(i => {
     const a = relAgrupar(porMes[i], dim); Object.entries(a).forEach(([k,v])=>{ gAno[k]=(gAno[k]||0)+v; if (!picos[k] || v>picos[k].v) picos[k]={v,i}; });
     const b = relAgrupar(porMesAp[i], dim); Object.entries(b).forEach(([k,v])=>{ gAp[k]=(gAp[k]||0)+v; });
   });
   const chaves = [...new Set([...Object.keys(gAno), ...Object.keys(gAp)])];
   const linhas = chaves.map(k=>({k, v:gAno[k]||0, ap:gAp[k]||0, pico:picos[k]})).sort((x,y)=>y.v-x.v);
-  return { ano, ap, meses, totais, totaisAp, idxs, totalAno, totalApMesmos, temAp, linhas, dim, nMeses:idxs.length };
+  return { ano, ap, meses, mesesAp, totais, totaisAp, idxs, totalAno, totalApMesmos, temAp, linhas, dim, nMeses:idxs.length, grpMes };
 }
 
+function relEscopoTitulo() {
+  const [t,...r] = REL.escopo.split(':'); const v = r.join(':');
+  return t==='all' ? 'Tudo' : t==='cat' ? relNome('cat',v) : t==='cart' ? (CARTOES[v]||{nome:v}).nome : t==='ev' ? '🧳 '+v : v;
+}
 function renderRelatorios() {
   _relCache = null;
   if (!REL.mes) REL.mes = mesAtual();
@@ -3496,10 +3593,11 @@ function renderRelatorios() {
         ${REL.escopo==='all'&&r.receitas>0?`<div class="rel-comp"><span>Receitas lançadas</span><b>${R(r.receitas,0)}</b><span class="${r.receitas-r.total>=0?'rel-down':'rel-up'}">${r.receitas-r.total>=0?'sobra':'falta'} ${R(Math.abs(r.receitas-r.total),0)}</span></div>`:''}
         ${!REL.incIgui&&r.igui>0?`<p class="rel-nota">Fora da conta: ${R(r.igui,0)} de reembolso iGUi (a empresa devolve).</p>`:''}
       </div>
+      ${r.linhas.length?`<div class="card"><div class="card-title">Colunas por ${REL_DIMS[dim].toLowerCase()}</div>${relChartMes(r)}</div>`:''}
       <div class="card">
-        <div class="card-title">Por ${REL_DIMS[dim].toLowerCase()}</div>
+        <div class="card-title">Por ${REL_DIMS[dim].toLowerCase()} ${['grupo','cat','seg'].includes(dim)?'<span style="font-weight:400;font-size:11px;color:var(--text3)">(toque para detalhar)</span>':''}</div>
         <div class="rel-head"><span></span><span>mês</span><span>vs ant.</span><span>vs ano ant.</span></div>
-        ${r.linhas.map(l=>`<div class="rel-row"><div class="rel-nome">${escH(l.k)}<div class="rel-bar"><i style="width:${Math.min(100,l.v/pctTot*100)}%"></i></div><small>${(l.v/pctTot*100).toFixed(1)}%</small></div><b>${R(l.v,0)}</b><span>${relDelta(l.v,l.a,r.temAnt)}</span><span>${relDelta(l.v,l.aa,r.temAA)}</span></div>`).join('') || '<p class="rel-nota">Sem lançamentos neste mês e escopo.</p>'}
+        ${r.linhas.map(l=>`<div class="rel-row" ${['grupo','cat','seg'].includes(dim)?`style="cursor:pointer" data-k="${escH(l.k)}" onclick="relDrill('${dim}',this.dataset.k)"`:''}><div class="rel-nome">${escH(relNome(dim,l.k))}<div class="rel-bar"><i style="width:${Math.min(100,l.v/pctTot*100)}%"></i></div><small>${(l.v/pctTot*100).toFixed(1)}%</small></div><b>${R(l.v,0)}</b><span>${relDelta(l.v,l.a,r.temAnt)}</span><span>${relDelta(l.v,l.aa,r.temAA)}</span></div>`).join('') || '<p class="rel-nota">Sem lançamentos neste mês e escopo.</p>'}
       </div>
       ${r.top.length?`<div class="card"><div class="card-title">Maiores lançamentos</div>${r.top.map(i=>`<div class="linha"><div style="min-width:0"><div style="font-size:14px;font-weight:600">${escH(i.desc)}</div><div style="font-size:12px;color:var(--text3)">${escH(i.cat)} · ${escH(i.forma)}</div></div><b>${R(i.valor,0)}</b></div>`).join('')}</div>`:''}`;
   } else {
@@ -3512,18 +3610,23 @@ function renderRelatorios() {
         <div class="metric"><div class="m-label">Média mensal</div><div class="m-val">${R(media,0)}</div><div class="m-sub">${r.temAp?`vs ${r.ap} (mesmos meses): ${relDelta(r.totalAno,r.totalApMesmos,true).replace(/<[^>]+>/g,'')}`:`sem dados em ${r.ap}`}</div></div>
       </div>
       <div class="card">
-        <div class="card-title">Mês a mês <span style="font-weight:400;font-size:11px;color:var(--text3)">(barra escura = ${r.ano} · clara = ${r.ap})</span></div>
-        ${r.meses.map((m,i)=>`<div class="rel-mes"><span>${MESES_ABREV[i]}</span><div class="rel-dual"><i class="a" style="width:${r.totais[i]/max*100}%"></i><i class="b" style="width:${r.totaisAp[i]/max*100}%"></i></div><b>${relTemDados(m)||m===mesAtual()?R(r.totais[i],0):'—'}</b></div>`).join('')}
+        <div class="card-title">${escH(relEscopoTitulo())} · mês a mês em ${r.ano}</div>
+        ${relChartAno(r)}
       </div>
       <div class="card">
-        <div class="card-title">Por ${REL_DIMS[dim].toLowerCase()} no ano</div>
+        <div class="card-title">Tabela por ${REL_DIMS[dim].toLowerCase()} e mês <span style="font-weight:400;font-size:11px;color:var(--text3)">(R$, arraste para o lado)</span></div>
+        ${relMatrizAno(r)}
+      </div>
+      <div class="card">
+        <div class="card-title">Por ${REL_DIMS[dim].toLowerCase()} no ano ${['grupo','cat','seg'].includes(dim)?'<span style="font-weight:400;font-size:11px;color:var(--text3)">(toque para detalhar)</span>':''}</div>
         <div class="rel-head"><span></span><span>ano</span><span>média/mês</span><span>vs ${r.ap}</span></div>
-        ${r.linhas.map(l=>`<div class="rel-row"><div class="rel-nome">${escH(l.k)}<div class="rel-bar"><i style="width:${Math.min(100,l.v/(r.totalAno||1)*100)}%"></i></div><small>${(l.v/(r.totalAno||1)*100).toFixed(1)}%${l.pico?` · pico ${MESES_ABREV[l.pico.i]}`:''}</small></div><b>${R(l.v,0)}</b><span>${R(r.nMeses?l.v/r.nMeses:0,0)}</span><span>${relDelta(l.v,l.ap,r.temAp)}</span></div>`).join('') || '<p class="rel-nota">Sem lançamentos neste ano e escopo.</p>'}
+        ${r.linhas.map(l=>`<div class="rel-row" ${['grupo','cat','seg'].includes(dim)?`style="cursor:pointer" data-k="${escH(l.k)}" onclick="relDrill('${dim}',this.dataset.k)"`:''}><div class="rel-nome">${escH(relNome(dim,l.k))}<div class="rel-bar"><i style="width:${Math.min(100,l.v/(r.totalAno||1)*100)}%"></i></div><small>${(l.v/(r.totalAno||1)*100).toFixed(1)}%${l.pico?` · pico ${MESES_ABREV[l.pico.i]}`:''}</small></div><b>${R(l.v,0)}</b><span>${R(r.nMeses?l.v/r.nMeses:0,0)}</span><span>${relDelta(l.v,l.ap,r.temAp)}</span></div>`).join('') || '<p class="rel-nota">Sem lançamentos neste ano e escopo.</p>'}
       </div>`;
   }
   el.innerHTML = `
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px"><button class="filter-chip" onclick="goPage('mais',document.querySelectorAll('.nav-item')[5])">← Mais</button><div class="sec-title" style="margin:0">Relatórios</div></div>
     <div class="tabs"><button class="tab ${REL.modo==='mes'?'active':''}" onclick="REL.modo='mes';renderRelatorios()">Mês</button><button class="tab ${REL.modo==='ano'?'active':''}" onclick="REL.modo='ano';renderRelatorios()">Ano</button></div>
+    ${relChips()}
     <div class="card" style="padding:12px 14px">
       <div class="field-row">
         <div><label class="field-label" style="margin-top:0">${REL.modo==='mes'?'Mês':'Ano'}</label>${REL.modo==='mes'?`<select id="rel-mes" onchange="REL.mes=this.value;renderRelatorios()">${relMesesOpts()}</select>`:`<select id="rel-ano" onchange="REL.ano=this.value;renderRelatorios()">${relAnosOpts()}</select>`}</div>
@@ -3536,6 +3639,16 @@ function renderRelatorios() {
     ${corpo}
     <button class="btn btn-accent" onclick="gerarPDFRelatorio()">📄 PDF deste relatório</button>
     <p class="rel-nota">Base de cada mês: faturas de cartão que vencem no mês + Pix/débito lançados no mês + contas fixas pagas por Pix/boleto (valor confirmado, ou estimado se ainda não confirmado). Fixos no cartão já estão nas faturas. Comparativos só aparecem nos meses em que há lançamentos no app.</p>`;
+}
+function alternarCartao(k) {
+  const c = CARTOES[k]; if (!c) return;
+  const arq = cartaoArquivado(k);
+  abrirConfirm(arq?'Reativar cartão?':'Arquivar cartão?', arq?`${c.nome} volta a aparecer no Lançar e no Planejar.`:`${c.nome} some do Lançar e do Planejar. O histórico e as faturas pendentes continuam.`, arq?'Reativar':'Arquivar', () => {
+    const l = new Set(D.config.cartoesArquivados||[]);
+    arq ? l.delete(k) : l.add(k);
+    D.config.cartoesArquivados = [...l];
+    save(); renderMais(); showToast(arq?'Cartão reativado':'Cartão arquivado');
+  }, false);
 }
 function openRelatorios() { goPage('relatorios', document.querySelectorAll('.nav-item')[5]); }
 
@@ -3552,7 +3665,7 @@ function gerarPDFRelatorio() {
       <div class="resumo-box"><div class="lbl">vs ${mesNomeLongo(r.ant)}</div><div class="val" style="font-size:12px">${r.temAnt?R(r.tAnt)+' · ':''}${dtxt(r.total,r.tAnt,r.temAnt)}</div></div>
       <div class="resumo-box"><div class="lbl">vs ${mesNomeLongo(r.aa)}</div><div class="val" style="font-size:12px">${r.temAA?R(r.tAA)+' · ':''}${dtxt(r.total,r.tAA,r.temAA)}</div></div></div>
       <h2>Por ${REL_DIMS[dim].toLowerCase()}</h2><table><thead><tr><th>${REL_DIMS[dim]}</th><th style="text-align:right">Mês</th><th style="text-align:right">%</th><th style="text-align:right">vs mês ant.</th><th style="text-align:right">vs ano ant.</th></tr></thead><tbody>
-      ${r.linhas.map(l=>tr([escH(l.k),R(l.v),(l.v/(r.total||1)*100).toFixed(1)+'%',dtxt(l.v,l.a,r.temAnt),dtxt(l.v,l.aa,r.temAA)])).join('')}
+      ${r.linhas.map(l=>tr([escH(relNome(dim,l.k)),R(l.v),(l.v/(r.total||1)*100).toFixed(1)+'%',dtxt(l.v,l.a,r.temAnt),dtxt(l.v,l.aa,r.temAA)])).join('')}
       ${tr(['TOTAL',R(r.total),'100%','',''],true)}</tbody></table>
       <h2>Maiores lançamentos</h2><table><tbody>${r.top.map(i=>tr([escH(i.desc)+' <small>('+escH(i.cat)+')</small>',R(i.valor)])).join('')}</tbody></table>`;
   } else {
@@ -3560,8 +3673,9 @@ function gerarPDFRelatorio() {
     corpo = `<div class="resumo-grid"><div class="resumo-box"><div class="lbl">Total</div><div class="val">${R(r.totalAno)}</div></div><div class="resumo-box"><div class="lbl">Média mensal</div><div class="val">${R(r.nMeses?r.totalAno/r.nMeses:0)}</div></div><div class="resumo-box"><div class="lbl">vs ${r.ap} (mesmos meses)</div><div class="val" style="font-size:12px">${dtxt(r.totalAno,r.totalApMesmos,r.temAp)}</div></div></div>
       <h2>Mês a mês</h2><table><thead><tr><th>Mês</th><th style="text-align:right">${r.ano}</th><th style="text-align:right">${r.ap}</th><th style="text-align:right">Variação</th></tr></thead><tbody>
       ${r.meses.map((m,i)=>relTemDados(m)||m===mesAtual()?tr([MESES_ABREV[i],R(r.totais[i]),relTemDados(r.meses[i].replace(r.ano,r.ap))?R(r.totaisAp[i]):'—',dtxt(r.totais[i],r.totaisAp[i],relTemDados(r.meses[i].replace(r.ano,r.ap)))]):'').join('')}</tbody></table>
+      <h2>Mês a mês</h2>${relChartAno(r).replace('color:var(--text2)','color:#333')}
       <h2>Por ${REL_DIMS[dim].toLowerCase()}</h2><table><thead><tr><th>${REL_DIMS[dim]}</th><th style="text-align:right">Ano</th><th style="text-align:right">Média/mês</th><th style="text-align:right">%</th><th style="text-align:right">vs ${r.ap}</th></tr></thead><tbody>
-      ${r.linhas.map(l=>tr([escH(l.k),R(l.v),R(r.nMeses?l.v/r.nMeses:0),(l.v/(r.totalAno||1)*100).toFixed(1)+'%',dtxt(l.v,l.ap,r.temAp)])).join('')}
+      ${r.linhas.map(l=>tr([escH(relNome(dim,l.k)),R(l.v),R(r.nMeses?l.v/r.nMeses:0),(l.v/(r.totalAno||1)*100).toFixed(1)+'%',dtxt(l.v,l.ap,r.temAp)])).join('')}
       ${tr(['TOTAL',R(r.totalAno),R(r.nMeses?r.totalAno/r.nMeses:0),'100%',''],true)}</tbody></table>`;
   }
   const html = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><style>${PDF_BASE_STYLE}</style></head><body>
