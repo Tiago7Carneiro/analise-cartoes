@@ -1869,11 +1869,16 @@ function renderMais() {
 
     <div class="card">
       <div class="card-title">📄 Relatórios</div>
+      <p style="font-size:13px;color:var(--text2);margin-bottom:10px;line-height:1.5">Ao gerar, toque em <strong>Compartilhar → Imprimir → Salvar em PDF</strong> na tela que abrir.</p>
       <label class="field-label" style="margin-top:0">Fatura de referência</label>
       <select id="exp-mes">${mesesDisponiveis.slice().reverse().map(m=>`<option value="${m}" ${m===mesAtual()?'selected':''}>${fmtFatura(m)}</option>`).join('')}</select>
 
-      <button class="btn btn-primary" style="margin-top:14px;margin-bottom:4px" onclick="openRelatorios(document.getElementById('exp-mes').value)">📊 Relatório mensal (análise completa)</button>
-      <p style="font-size:12px;color:var(--text3);margin:0 0 12px 2px">Cartões, categorias, comparações, parcelamentos · vê na tela e gera o PDF</p>
+      <button class="btn btn-primary" style="margin-top:14px;margin-bottom:4px" onclick="RMSEL.mes=document.getElementById('exp-mes').value;gerarPDFMensal()">📊 Relatório mensal (análise completa)</button>
+      <p style="font-size:12px;color:var(--text3);margin:0 0 12px 2px">Cartões, categorias, comparações, parcelamentos · gera o PDF</p>
+      <label class="field-label">Ano (relatório anual)</label>
+      <select id="exp-ano">${[...new Set([...D.gastos.flatMap(g=>getParcelas(g).map(p=>p.fk.slice(0,4))), mesAtual().slice(0,4)])].sort().reverse().map(a=>`<option value="${a}" ${a===mesAtual().slice(0,4)?'selected':''}>${a}</option>`).join('')}</select>
+      <button class="btn btn-primary" style="margin-top:10px;margin-bottom:4px" onclick="gerarPDFAnual()">📅 Relatório anual (análise completa)</button>
+      <p style="font-size:12px;color:var(--text3);margin:0 0 12px 2px">Evolução mês a mês, cartões, ranking de categorias, aumentos e reduções · gera o PDF</p>
       <button class="btn btn-accent" style="margin-top:0;margin-bottom:4px" onclick="gerarPDFIgui()">🏢 Reembolso iGUi do mês</button>
       <p style="font-size:12px;color:var(--text3);margin:0 0 12px 2px">Lista detalhada para solicitar reembolso à empresa</p>
 
@@ -3248,10 +3253,10 @@ function rmSvgStack(cols, o={}) {
     const cx = pl+step*i+step/2; let y = H-pb; const tot = c.seg.reduce((t,x)=>t+x.v,0);
     c.seg.forEach(x => { const h = x.v/max*ih; if (h > .3) { y -= h; s += `<rect x="${(cx-bw/2).toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" fill="${x.cor}" ${x.op?`fill-opacity="${x.op}"`:''}/>`; } });
     if (c.destaque && tot > 0) s += `<rect x="${(cx-bw/2-2).toFixed(1)}" y="${(y-2).toFixed(1)}" width="${(bw+4).toFixed(1)}" height="${(H-pb-y+2).toFixed(1)}" fill="none" stroke="#111" stroke-width="1.5"/>`;
-    s += c.vazio ? `<text x="${cx.toFixed(1)}" y="${H-pb-6}" font-size="11" text-anchor="middle" fill="#999">sem dados</text>` : (tot > 0 ? `<text x="${cx.toFixed(1)}" y="${(y-5).toFixed(1)}" font-size="12" text-anchor="middle" font-weight="bold" fill="#222">${rmK(tot)}</text>` : '');
+    s += c.vazio ? (cols.length>8 ? '' : `<text x="${cx.toFixed(1)}" y="${H-pb-6}" font-size="11" text-anchor="middle" fill="#999">sem dados</text>`) : (tot > 0 ? `<text x="${cx.toFixed(1)}" y="${(y-5).toFixed(1)}" font-size="12" text-anchor="middle" font-weight="bold" fill="#222">${rmK(tot)}</text>` : '');
     s += `<text x="${cx.toFixed(1)}" y="${H-10}" font-size="12" text-anchor="middle" fill="#333">${escH(c.label)}</text>`;
   });
-  if (o.linha) { const ly = H-pb-o.linha.v/max*ih; const tw = o.linha.label.length*5.6+8; s += `<line x1="${pl}" x2="${W-pr}" y1="${ly.toFixed(1)}" y2="${ly.toFixed(1)}" stroke="#d33" stroke-width="1.5" stroke-dasharray="5 3"/><rect x="${(W-pr-tw).toFixed(1)}" y="${(ly-15).toFixed(1)}" width="${tw.toFixed(1)}" height="14" fill="#fff" fill-opacity=".9"/><text x="${W-pr-4}" y="${(ly-4).toFixed(1)}" font-size="11" text-anchor="end" fill="#d33" font-weight="bold">${escH(o.linha.label)}</text>`; }
+  if (o.linha) { const ly = H-pb-o.linha.v/max*ih; const tw = o.linha.label.length*5.6+8; s += `<line x1="${pl}" x2="${W-pr}" y1="${ly.toFixed(1)}" y2="${ly.toFixed(1)}" stroke="#d33" stroke-width="1.5" stroke-dasharray="5 3"/><rect x="${(o.linha.esq?pl:W-pr-tw).toFixed(1)}" y="${(ly-15).toFixed(1)}" width="${tw.toFixed(1)}" height="14" fill="#fff" fill-opacity=".9"/><text x="${o.linha.esq?pl+4:W-pr-4}" y="${(ly-4).toFixed(1)}" font-size="11" text-anchor="${o.linha.esq?'start':'end'}" fill="#d33" font-weight="bold">${escH(o.linha.label)}</text>`; }
   return s + '</svg>';
 }
 function rmSvgCluster(grupos, o={}) { // grupos:[{label, bars:[{v,cor}]}]
@@ -3439,6 +3444,109 @@ function renderRelatorios() {
   fr.srcdoc = rmHTMLMensal(RMSEL.mes);
 }
 function gerarPDFMensal() { imprimirHTML(rmHTMLMensal(RMSEL.mes || mesAtual())); }
+
+// ---------- RELATÓRIO ANUAL (todas as faturas de um ano; base: mês da fatura) ----------
+const RM_MESES_ABR = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
+function rmCtxAno(ano) {
+  const lim = mesMais(mesAtual(),1), ap = String(Number(ano)-1);
+  const meses = rmTodosMeses().filter(m => m.startsWith(ano) && m <= lim && rmTem(m));
+  const prev = m => ap + m.slice(4);
+  const pares = meses.filter(m => rmTem(prev(m)));
+  const soma = (ms,f) => ms.reduce((t,m)=>t+f(m),0);
+  const totM = Object.fromEntries(meses.map(m=>[m, { pes:rmTotPessoal(m), reb:soma([m],x=>rmSoma(rmItens(x).filter(i=>i.reemb))) }]));
+  const totPes = soma(meses,m=>totM[m].pes), totReb = soma(meses,m=>totM[m].reb);
+  const cats = {}, catsAp = {}, cartao = {}, catCartao = {};
+  meses.forEach(m => rmPessoal(m).forEach(i => { cats[i.cat] = (cats[i.cat]||0)+i.valor; cartao[i.cartao] = (cartao[i.cartao]||0)+i.valor; const g = rmGrupo(i.cat); (catCartao[g] = catCartao[g]||{})[i.cartao] = (catCartao[g][i.cartao]||0)+i.valor; }));
+  pares.forEach(m => rmPessoal(prev(m)).forEach(i => { catsAp[i.cat] = (catsAp[i.cat]||0)+i.valor; }));
+  const catsPar = {}; pares.forEach(m => rmPessoal(m).forEach(i => { catsPar[i.cat] = (catsPar[i.cat]||0)+i.valor; }));
+  const totPar = soma(pares,m=>totM[m].pes), totParAp = soma(pares,m=>rmTotPessoal(prev(m)));
+  // tendência: primeiras k x últimas k faturas
+  const n = meses.length, k = n >= 6 ? 3 : n >= 4 ? 2 : 0;
+  const mapsM = Object.fromEntries(meses.map(m=>[m, rmCatMap(m)]));
+  const todasCats = Object.keys(cats);
+  const tend = k ? todasCats.map(c => { const f = meses.slice(0,k).reduce((t,m)=>t+(mapsM[m][c]||0),0)/k, l = meses.slice(-k).reduce((t,m)=>t+(mapsM[m][c]||0),0)/k;
+    const serie = meses.slice(-4).map(m=>mapsM[m][c]||0); let cresc = serie.length===4 && serie[0]<serie[1] && serie[1]<serie[2] && serie[2]<serie[3];
+    return { cat:c, ini:f, fim:l, d:l-f, cresc }; }) : [];
+  const grupos = {}; todasCats.forEach(c => { const g = rmGrupo(c); (grupos[g] = grupos[g]||[]).push(c); });
+  const base = (ano === mesAtual().slice(0,4)) ? mesAtual() : ano+'-12';
+  return { ano, ap, meses, pares, totM, totPes, totReb, totMov:totPes+totReb, cats, catsAp, catsPar, cartao, catCartao, totPar, totParAp, k, tend, mapsM, grupos, base, abertas: meses.length ? rmAbertas(meses[meses.length-1]) : [], temAp: pares.length>0 };
+}
+function rmHTMLAnual(ano) {
+  _rm = {};
+  const X = rmCtxAno(ano), P = X.totPes, n = X.meses.length;
+  const head = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${PDF_BASE_STYLE}${RM_STYLE}</style></head><body>`;
+  if (!n) return head + `<div class="rm-capa"><h1>Relatório anual ${ano}</h1></div><div class="rm-warn">Não há lançamentos de cartão em faturas de ${ano}.</div></body></html>`;
+  const ths = (...c) => `<tr>${c.map((x,i)=>`<th ${i?'class="n"':''}>${x}</th>`).join('')}</tr>`;
+  const kpi = (l,v,s) => `<div class="resumo-box"><div class="lbl">${l}</div><div class="val">${v}</div>${s?`<div class="lbl">${s}</div>`:''}</div>`;
+  const mesNum = m => Number(m.slice(5))-1, nomeMes = m => RM_MESES_ABR[mesNum(m)];
+  const media = P/n, ord = [...X.meses].sort((a,b)=>X.totM[b].pes-X.totM[a].pes), caro = ord[0], barato = ord[ord.length-1];
+  const grp = Object.entries(X.grupos).map(([g,cs])=>({ g, v:cs.reduce((t,c)=>t+X.cats[c],0), par:cs.reduce((t,c)=>t+(X.catsPar[c]||0),0), ap:cs.reduce((t,c)=>t+(X.catsAp[c]||0),0), cs:cs.sort((a,b)=>X.cats[b]-X.cats[a]) })).sort((a,b)=>b.v-a.v);
+  const cmpAno = X.temAp ? rmTxtDelta(X.totPar, X.totParAp) : 'sem base';
+  // 1. resumo
+  const txt = [];
+  txt.push(`Em <b>${ano}</b> (${n} fatura${n>1?'s':''} com dados), as despesas pessoais nos cartões somaram <b>${R(P)}</b>, média de <b>${R(media,0)}</b> por fatura.`);
+  txt.push(`Fatura mais cara: <b>${mesNomeLongo(caro)}</b> (${R(X.totM[caro].pes,0)}); mais barata: <b>${mesNomeLongo(barato)}</b> (${R(X.totM[barato].pes,0)}).`);
+  txt.push(X.temAp ? `Comparando ${X.pares.length} fatura(s) com as mesmas de ${X.ap}: ${X.totPar>=X.totParAp?'+':''}${((X.totPar-X.totParAp)/X.totParAp*100).toFixed(0)}% (${R(X.totPar,0)} vs ${R(X.totParAp,0)}).` : `Sem faturas de ${X.ap} para comparar — a comparação anual aparecerá quando houver dados do ano anterior.`);
+  if (X.totReb > 0) txt.push(`Despesas da loja (reembolsáveis): <b>${R(X.totReb)}</b>. Volume total movimentado nos cartões: <b>${R(X.totMov)}</b>.`);
+  if (grp[0]) txt.push(`Maior categoria: <b>${escH(grp[0].g)}</b> com ${rmPct(grp[0].v,P)} do gasto pessoal (${R(grp[0].v,0)}).`);
+  const abertaTxt = X.abertas.length ? `<div class="rm-warn">⚠️ A fatura mais recente ainda está em aberto (${X.abertas.map(a=>escH(CARTOES[a.k].nome)+' fecha em '+fmtD(a.fecha)).join(' · ')}). Os valores dela são parciais.</div>` : '';
+  let h = `<div class="rm-capa"><h1>Relatório anual — ${ano}</h1><p class="sub">${perfilNomeRel()} · Base: mês da fatura · Gerado em ${new Date().toLocaleString('pt-BR')}</p></div>${abertaTxt}`;
+  h += `<h2>1. Resumo executivo do ano</h2><div class="resumo-grid">${kpi('Despesas pessoais',R(P),n+' fatura(s)')}${kpi('Reembolsáveis (loja)',R(X.totReb),'iGUi')}${kpi('Total movimentado',R(X.totMov))}</div><div class="resumo-grid">${kpi('Média por fatura',R(media,0))}${kpi('vs '+X.ap+' (mesmas faturas)',cmpAno,X.temAp?R(X.totParAp,0):'')}</div><div class="rm-txt rm-box"><ul>${txt.map(x=>`<li>${x}</li>`).join('')}</ul></div>`;
+  // 2. evolução mês a mês
+  const usados = Object.keys(X.cartao);
+  const cols = Array.from({length:12},(_,i)=>{ const m = `${ano}-${String(i+1).padStart(2,'0')}`, tem = X.meses.includes(m);
+    return { label:RM_MESES_ABR[i], vazio:!tem, seg: tem ? usados.map(k=>({v:rmSoma(rmPessoal(m).filter(x=>x.cartao===k)),cor:rmCorCartao(k)})) : [] }; });
+  h += `<h2>2. Evolução dos gastos mês a mês</h2><div class="rm-box">${rmSvgStack(cols,{linha:{v:media,label:'média '+R(media,0),esq:true}})}${rmLegCartoes(usados)}</div>
+    <table class="rm-sm"><thead>${ths('Fatura','Pessoal','vs fatura ant.','vs mesma de '+X.ap,'Reembolsável')}</thead><tbody>
+    ${X.meses.map(m=>{ const a=mesMais(m,-1), p=ap=>ap; const ant = rmTem(a)?rmTotPessoal(a):null, aa = rmTem(X.ap+m.slice(4))?rmTotPessoal(X.ap+m.slice(4)):null; return `<tr><td>${mesNomeLongo(m)}</td><td class="n">${R(X.totM[m].pes,0)}</td><td class="n">${rmCelRef(X.totM[m].pes,ant)}</td><td class="n">${rmCelRef(X.totM[m].pes,aa)}</td><td class="n">${R(X.totM[m].reb,0)}</td></tr>`; }).join('')}
+    <tr class="total-row"><td>Total</td><td class="n">${R(P,0)}</td><td class="n"></td><td class="n">${X.temAp?rmDelta(X.totPar,X.totParAp):'<span class="rm-nd">sem base</span>'}</td><td class="n">${R(X.totReb,0)}</td></tr></tbody></table>`;
+  // 3. cartões
+  const cartOrd = usados.sort((a,b)=>X.cartao[b]-X.cartao[a]);
+  const metade = Math.ceil(n/2), h1 = X.meses.slice(0,metade), h2 = X.meses.slice(metade);
+  const shareH = (k,ms) => { const t = ms.reduce((s,m)=>s+X.totM[m].pes,0); return t>0 ? ms.reduce((s,m)=>s+rmSoma(rmPessoal(m).filter(i=>i.cartao===k)),0)/t*100 : null; };
+  h += `<h2>3. Análise anual dos cartões</h2><div class="rm-box">${rmSvgStack(cartOrd.map(k=>({label:CARTOES[k].nome.replace(/ \(.*/,''),seg:[{v:X.cartao[k],cor:rmCorCartao(k)}]})),{H:200})}</div>
+    <table class="rm-sm rm-box"><thead>${ths('Cartão','Total no ano','% pessoal','Média/fatura','Uso na 1ª metade','Uso na 2ª metade')}</thead><tbody>${cartOrd.map(k=>{ const a=shareH(k,h1), b=h2.length?shareH(k,h2):null; return `<tr><td><span style="color:${rmCorCartao(k)}">■</span> ${escH(CARTOES[k].nome)}</td><td class="n">${R(X.cartao[k],0)}</td><td class="n">${rmPct(X.cartao[k],P)}</td><td class="n">${R(X.cartao[k]/n,0)}</td><td class="n">${a===null?'—':a.toFixed(0)+'%'}</td><td class="n">${b===null?'—':b.toFixed(0)+'%'}</td></tr>`; }).join('')}</tbody></table>
+    <p class="rm-cap">Uso = participação do cartão no gasto pessoal de cada metade do ano (${h1.length} e ${h2.length} fatura(s)). Em destaque, o cartão mais usado em cada categoria:</p>
+    <table class="rm-sm rm-box"><thead>${ths('Categoria',...cartOrd.map(k=>escH(CARTOES[k].nome.replace(/ \(.*/,''))),'Total')}</thead><tbody>${grp.map(g=>{ const row = X.catCartao[g.g]||{}, mx = Math.max(0,...cartOrd.map(k=>row[k]||0)); return `<tr><td>${escH(g.g)}</td>${cartOrd.map(k=>{const v=row[k]||0; return `<td class="n" ${v>0&&v===mx?'style="font-weight:bold;background:#e6f2ea"':''}>${v>0?R(v,0):'·'}</td>`;}).join('')}<td class="n"><b>${R(g.v,0)}</b></td></tr>`; }).join('')}</tbody></table>`;
+  // 4. ranking categorias
+  h += `<h2>4. Ranking de categorias e subcategorias</h2><div class="rm-box">${rmSvgCluster(grp.slice(0,8).map(g=>({label:g.g,bars:[{v:X.temAp?g.ap:null,cor:'#9bb3d1'},{v:g.par,cor:'#e0b865'},{v:g.v,cor:'#2f6f4f'}]})),{})}${rmLeg([['#9bb3d1',X.ap+' (mesmas faturas)'],['#e0b865',ano+' (mesmas faturas)'],['#2f6f4f',ano+' (ano todo)']])}</div>
+    <table class="rm-sm"><thead>${ths('Categoria','Total ano','% pessoal','Média/fatura','vs '+X.ap+' (mesmas faturas)')}</thead><tbody>
+    ${grp.map(g=>`<tr class="rm-g"><td>${escH(g.g)}</td><td class="n">${R(g.v,0)}</td><td class="n">${rmPct(g.v,P)}</td><td class="n">${R(g.v/n,0)}</td><td class="n">${X.temAp?rmCelRef(g.par,g.ap):'<span class="rm-nd">sem base</span>'}</td></tr>`+g.cs.map(c=>`<tr class="rm-s"><td>${escH(rmCatNome(c).split(' › ').slice(1).join(' › ')||c)}</td><td class="n">${R(X.cats[c],0)}</td><td class="n">${rmPct(X.cats[c],P)}</td><td class="n">${R(X.cats[c]/n,0)}</td><td class="n">${X.temAp?rmCelRef(X.catsPar[c]||0,X.catsAp[c]||0):'<span class="rm-nd">sem base</span>'}</td></tr>`).join('')).join('')}
+    <tr class="total-row"><td>Total pessoal</td><td class="n">${R(P,0)}</td><td class="n">100%</td><td class="n">${R(media,0)}</td><td class="n">${X.temAp?rmCelRef(X.totPar,X.totParAp):''}</td></tr></tbody></table>`;
+  // 5. aumentos e reduções no ano
+  const lim = Math.max(50, P/n*0.03);
+  const subir = X.tend.filter(t=>t.d>=lim).sort((a,b)=>b.d-a.d).slice(0,6), descer = X.tend.filter(t=>t.d<=-lim).sort((a,b)=>a.d-b.d).slice(0,6);
+  const trTend = t => `<tr><td>${escH(rmCatNome(t.cat))}${t.cresc?' <span class="rm-up">↗ subindo nas últimas 4</span>':''}</td><td class="n">${R(t.ini,0)}</td><td class="n">${R(t.fim,0)}</td><td class="n">${rmDelta(t.fim,t.ini)}</td></tr>`;
+  h += `<h2>5. Categorias que mais aumentaram e diminuíram no ano</h2>` + (X.k ? `<p class="rm-cap">Média mensal das ${X.k} primeiras faturas do ano × média das ${X.k} últimas.</p>
+    <table class="rm-sm rm-box"><thead>${ths('Maiores aumentos','Início','Fim','Diferença')}</thead><tbody>${subir.map(trTend).join('')||'<tr><td colspan="4" class="rm-nd">Nenhum aumento relevante.</td></tr>'}</tbody></table>
+    <table class="rm-sm rm-box"><thead>${ths('Maiores reduções','Início','Fim','Diferença')}</thead><tbody>${descer.map(trTend).join('')||'<tr><td colspan="4" class="rm-nd">Nenhuma redução relevante.</td></tr>'}</tbody></table>` : `<div class="rm-warn">Dados insuficientes (menos de 4 faturas no ano) para medir aumentos e reduções ao longo do ano.</div>`);
+  // 6. comparação entre os meses (matriz categoria x mês)
+  h += `<h2>6. Comparação entre os meses</h2><p class="rm-cap">Gasto pessoal por categoria em cada fatura (R$). Fatura mais cara em destaque.</p>
+    <table class="rm-sm rm-box"><thead>${ths('Categoria',...X.meses.map(nomeMes),'Ano')}</thead><tbody>
+    ${grp.map(g=>`<tr><td>${escH(g.g)}</td>${X.meses.map(m=>{ const v = g.cs.reduce((t,c)=>t+(X.mapsM[m][c]||0),0); return `<td class="n">${v>0.5?Math.round(v).toLocaleString('pt-BR'):'·'}</td>`; }).join('')}<td class="n"><b>${Math.round(g.v).toLocaleString('pt-BR')}</b></td></tr>`).join('')}
+    <tr class="total-row"><td>Total</td>${X.meses.map(m=>`<td class="n" ${m===caro?'style="background:#f6d6d2"':m===barato?'style="background:#d6efdc"':''}>${Math.round(X.totM[m].pes).toLocaleString('pt-BR')}</td>`).join('')}<td class="n">${Math.round(P).toLocaleString('pt-BR')}</td></tr></tbody></table>`;
+  // 7. padrões de consumo
+  const pad = [];
+  const acima = X.meses.filter(m=>X.totM[m].pes > media*1.15);
+  if (acima.length) pad.push(`Faturas mais de 15% acima da média: ${acima.map(m=>`${nomeMes(m)} (${R(X.totM[m].pes,0)})`).join(', ')}.`);
+  const top3 = grp.slice(0,3); if (grp.length>3) pad.push(`${top3.map(g=>escH(g.g)).join(', ')} concentram ${rmPct(top3.reduce((t,g)=>t+g.v,0),P)} dos gastos pessoais.`);
+  X.tend.filter(t=>t.cresc).slice(0,4).forEach(t => pad.push(`<b>${escH(rmCatNome(t.cat))}</b> veio subindo fatura a fatura nas últimas 4 faturas.`));
+  const maiorCat = Object.entries(X.cats).sort((a,b)=>b[1]-a[1])[0]; if (maiorCat) pad.push(`Subcategoria que mais consome: <b>${escH(rmCatNome(maiorCat[0]))}</b> (${R(maiorCat[1],0)}, ${rmPct(maiorCat[1],P)}).`);
+  if (!pad.length) pad.push('Sem padrões relevantes com os dados disponíveis.');
+  h += `<h2>7. Padrões de consumo</h2><div class="rm-txt rm-box"><ul>${pad.map(x=>`<li>${x}</li>`).join('')}</ul></div>`;
+  // 8. parcelamentos e recorrentes (situação na fatura de referência)
+  const b = X.base, pc = rmParcelamentos(b).filter(p=>!p.reemb), comp6 = rmCompromissos(b,6), rec = rmRecorrentes(b);
+  h += `<h2>8. Parcelamentos e despesas recorrentes <span style="font-weight:normal;font-size:11px">(situação em ${mesNomeLongo(b)})</span></h2>
+    <div class="resumo-grid">${kpi('Parcelas na fatura',R(pc.reduce((t,p)=>t+p.noMes,0)),pc.filter(p=>p.noMes>0).length+' parcelamento(s)')}${kpi('Ainda a pagar',R(pc.reduce((t,p)=>t+p.restanteValor,0)),'após essa fatura')}${kpi('Recorrentes (média mensal)',R(rec.reduce((t,x)=>t+x.med,0)),rec.length+' item(ns)')}</div>
+    <div class="rm-box"><b>Parcelas já contratadas nas próximas faturas</b>${rmSvgStack(comp6.map((c,i)=>({label:fmtFaturaCurta(c.m),destaque:i===0,seg:Object.keys(c.por).map(k=>({v:c.por[k],cor:rmCorCartao(k)}))})),{H:190})}${rmLegCartoes([...new Set(comp6.flatMap(c=>Object.keys(c.por)))])}</div>
+    <table class="rm-sm rm-box"><thead>${ths('Parcelamento','Cartão','Parcela','Valor','Restam','Termina')}</thead><tbody>${pc.map(p=>`<tr><td>${escH(p.desc)}</td><td>${escH(CARTOES[p.cartao].nome.replace(/ \(.*/,''))}</td><td class="n">${p.num?p.num+'/'+p.tot:'—'}</td><td class="n">${R(p.val)}</td><td class="n">${p.restantes}</td><td class="n">${fmtFaturaCurta(p.fim)}</td></tr>`).join('')||'<tr><td colspan="6" class="rm-nd">Nenhum parcelamento ativo.</td></tr>'}</tbody></table>
+    <table class="rm-sm rm-box"><thead>${ths('Recorrentes / assinaturas','Cartão','Valor médio','Por ano')}</thead><tbody>${rec.map(x=>`<tr><td>${escH(x.desc)}</td><td>${escH(CARTOES[x.cartao].nome.replace(/ \(.*/,''))}</td><td class="n">${R(x.med)}</td><td class="n">${R(x.med*12,0)}</td></tr>`).join('')||'<tr><td colspan="4" class="rm-nd">Nenhuma despesa recorrente identificada.</td></tr>'}</tbody></table>
+    <p class="rm-cap" style="margin-top:12px">Projeção de 6 meses, oportunidades de economia e diagnóstico: próxima etapa.</p>`;
+  h = h.replace(/<table/g,'<div class="rm-ov"><table').replace(/<\/table>/g,'</table></div>');
+  return head + h + '</body></html>';
+}
+function gerarPDFAnual() { imprimirHTML(rmHTMLAnual((document.getElementById('exp-ano')||{}).value || mesAtual().slice(0,4))); }
+
 
 function alternarCartao(k) {
   const c = CARTOES[k]; if (!c) return;
