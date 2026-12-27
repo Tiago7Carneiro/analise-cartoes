@@ -1879,6 +1879,14 @@ function renderMais() {
       <select id="exp-ano">${[...new Set([...D.gastos.flatMap(g=>getParcelas(g).map(p=>p.fk.slice(0,4))), mesAtual().slice(0,4)])].sort().reverse().map(a=>`<option value="${a}" ${a===mesAtual().slice(0,4)?'selected':''}>${a}</option>`).join('')}</select>
       <button class="btn btn-primary" style="margin-top:10px;margin-bottom:4px" onclick="gerarPDFAnual()">📅 Relatório anual (análise completa)</button>
       <p style="font-size:12px;color:var(--text3);margin:0 0 12px 2px">Evolução mês a mês, cartões, ranking de categorias, aumentos e reduções · gera o PDF</p>
+      <div style="margin-top:6px;font-size:12px;font-weight:600;color:var(--text2);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:6px">Relatório por categoria e período</div>
+      <label class="field-label" style="margin-top:0">Categoria / subcategoria</label>
+      <select id="exp-cat">${rmCatSelOpts()}</select>
+      <div class="field-row"><div><label class="field-label">De (fatura)</label><select id="exp-de">${mesesRelOpts(-5)}</select></div><div><label class="field-label">Até (fatura)</label><select id="exp-ate">${mesesRelOpts(0)}</select></div></div>
+      <label class="field-label">Dividir por</label>
+      <select id="exp-div"><option value="auto">Automático</option><option value="cat">Subcategoria</option><option value="grupo">Categoria</option><option value="cartao">Cartão</option></select>
+      <button class="btn btn-primary" style="margin-top:10px;margin-bottom:4px" onclick="gerarPDFCategoria()">🔎 Relatório por categoria</button>
+      <p style="font-size:12px;color:var(--text3);margin:0 0 12px 2px">Ex.: Mercado do último semestre, dividido por subcategoria, com os lançamentos</p>
       <button class="btn btn-accent" style="margin-top:0;margin-bottom:4px" onclick="gerarPDFIgui()">🏢 Reembolso iGUi do mês</button>
       <p style="font-size:12px;color:var(--text3);margin:0 0 12px 2px">Lista detalhada para solicitar reembolso à empresa</p>
 
@@ -3251,7 +3259,7 @@ function rmSvgStack(cols, o={}) {
   let s = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" font-family="Arial,sans-serif"><line x1="${pl}" x2="${W-pr}" y1="${H-pb}" y2="${H-pb}" stroke="#999"/>`;
   cols.forEach((c,i) => {
     const cx = pl+step*i+step/2; let y = H-pb; const tot = c.seg.reduce((t,x)=>t+x.v,0);
-    c.seg.forEach(x => { const h = x.v/max*ih; if (h > .3) { y -= h; s += `<rect x="${(cx-bw/2).toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" fill="${x.cor}" ${x.op?`fill-opacity="${x.op}"`:''}/>`; } });
+    c.seg.forEach(x => { const h = x.v/max*ih; if (h > .3) { y -= h; s += `<rect x="${(cx-bw/2).toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" fill="${x.cor}" ${x.op?`fill-opacity="${x.op}"`:''}/>`; if (o.pct && tot > 0 && h >= 15) s += `<text x="${cx.toFixed(1)}" y="${(y+h/2+4).toFixed(1)}" font-size="11" text-anchor="middle" font-weight="bold" fill="${rmCorTexto(x.cor)}">${Math.round(x.v/tot*100)}%</text>`; } });
     if (c.destaque && tot > 0) s += `<rect x="${(cx-bw/2-2).toFixed(1)}" y="${(y-2).toFixed(1)}" width="${(bw+4).toFixed(1)}" height="${(H-pb-y+2).toFixed(1)}" fill="none" stroke="#111" stroke-width="1.5"/>`;
     s += c.vazio ? (cols.length>8 ? '' : `<text x="${cx.toFixed(1)}" y="${H-pb-6}" font-size="11" text-anchor="middle" fill="#999">sem dados</text>`) : (tot > 0 ? `<text x="${cx.toFixed(1)}" y="${(y-5).toFixed(1)}" font-size="12" text-anchor="middle" font-weight="bold" fill="#222">${rmK(tot)}</text>` : '');
     s += `<text x="${cx.toFixed(1)}" y="${H-10}" font-size="12" text-anchor="middle" fill="#333">${escH(c.label)}</text>`;
@@ -3344,6 +3352,205 @@ function rmForaPadrao(ctx, L) {
   return out;
 }
 
+
+// ============================================================
+// ETAPA 3: previsão, oportunidades de economia, conclusão e relatório por categoria/período
+// (textos e metas geradas por regras sobre os lançamentos do app — nada é inventado)
+// ============================================================
+const RM_DISCRI = /^(Comida na Rua|Pessoal) - |^Outros - (Lazer|Uber|Passagens|Presentes|Streaming)/;
+const RM_CREDITO = /Parcelamento de Fatura|Empréstimos/;
+const rmCorTexto = hex => { const n = parseInt(hex.slice(1),16), r=n>>16, g=(n>>8)&255, b=n&255; return (0.299*r+0.587*g+0.114*b) > 150 ? '#222' : '#fff'; };
+const rmRecEhRecorrente = (rec, i) => rec.some(r => rmNorm(r.desc)===rmNorm(i.desc) && r.cartao===i.cartao);
+
+// ---------- previsão dos próximos 6 meses ----------
+function rmPrevisao(base, n=6) {
+  const rec = rmRecorrentes(base), recTot = rec.reduce((t,x)=>t+x.med,0);
+  const fechada = rmAbertas(base).length === 0;
+  const cand = [0,-1,-2,-3,-4].map(k=>mesMais(base,k - (fechada?0:1))).filter(rmTem).slice(0,3);
+  const varDe = m => rmSoma(rmPessoal(m).filter(i => i.pt <= 1 && !rmRecEhRecorrente(rec,i)));
+  const varEst = cand.length ? cand.reduce((t,m)=>t+varDe(m),0)/cand.length : null;
+  const refTot = cand.length ? cand.reduce((t,m)=>t+rmTotPessoal(m),0)/cand.length : null;
+  const comp = rmCompromissos(mesMais(base,1), n);
+  const meses = comp.map(c => {
+    const real = c.m <= mesAtual() && rmTem(c.m);
+    const rcs = (D.receitas[c.m]||[]).reduce((t,r)=>t+Number(r.valor||0),0);
+    if (real) { const tot = rmTotPessoal(c.m); return { m:c.m, real:true, parc:c.total, rec:0, vr:Math.max(0,tot-c.total), total:tot, por:c.por, receita:rcs }; }
+    const vr = varEst === null ? 0 : varEst;
+    return { m:c.m, real:false, parc:c.total, rec:recTot, vr, total:c.total+recTot+vr, por:c.por, receita:rcs };
+  });
+  return { base, rec, recTot, varEst, refTot, cand, meses, ok: varEst !== null };
+}
+function rmPrevHTML(pv, titulo) {
+  const th = (...c) => `<tr>${c.map((x,i)=>`<th ${i?'class="n"':''}>${x}</th>`).join('')}</tr>`;
+  if (!pv.ok) return `<h2>${titulo}</h2><div class="rm-warn">Sem faturas anteriores suficientes para estimar os gastos variáveis. Aparecem apenas as parcelas já contratadas.</div>`;
+  const cols = pv.meses.map(x => ({ label:fmtFaturaCurta(x.m)+(x.real?'*':''), seg:[{v:x.parc,cor:'#555'},{v:x.rec,cor:'#3b6ea5'},{v:x.vr,cor:'#e0b865'}] }));
+  const pico = [...pv.meses].sort((a,b)=>b.total-a.total)[0];
+  const p0 = pv.meses[0], pN = pv.meses[pv.meses.length-1];
+  const temRec = pv.meses.some(x=>x.receita>0);
+  const txt = [];
+  txt.push(`Já contratado (parcelas): <b>${R(p0.parc,0)}</b> na fatura de ${mesNomeLongo(p0.m)} e <b>${R(pN.parc,0)}</b> em ${mesNomeLongo(pN.m)} — ${p0.parc>pN.parc?`os parcelamentos vão aliviando ${R(p0.parc-pN.parc,0)} ao longo do período`:'sem alívio previsto nos parcelamentos'}.`);
+  txt.push(`Maior concentração prevista: <b>${mesNomeLongo(pico.m)}</b> (${R(pico.total,0)}).`);
+  const quedas = pv.meses.slice(1).map((x,i)=>({m:x.m,d:pv.meses[i].parc-x.parc})).filter(x=>x.d>=100).sort((a,b)=>b.d-a.d)[0];
+  if (quedas) txt.push(`Maior alívio de parcelas: a partir de <b>${mesNomeLongo(quedas.m)}</b> (−${R(quedas.d,0)} por mês).`);
+  txt.push(`Gastos variáveis estimados: <b>${R(pv.varEst,0)}</b> por fatura (média das ${pv.cand.length} fatura(s) mais recentes, sem parcelas e sem recorrentes). Recorrentes: <b>${R(pv.recTot,0)}</b> por mês.`);
+  return `<h2>${titulo}</h2><p class="rm-cap">A partir de ${mesNomeLongo(pv.base)}. <b>Contratado</b> = parcelas já lançadas (valor certo). <b>Estimativa</b> = recorrentes + média dos gastos variáveis (pode mudar). Compras novas além da média não estão incluídas.${pv.meses.some(x=>x.real)?' * = fatura já com lançamentos reais.':''}</p>
+    <div class="rm-box">${rmSvgStack(cols,{H:230,linha:pv.refTot!==null?{v:pv.refTot,label:'média das últimas faturas '+R(pv.refTot,0)}:null})}${rmLeg([['#555','Parcelas contratadas'],['#3b6ea5','Recorrentes'],['#e0b865','Variável (estimativa)']])}</div>
+    <table class="rm-sm"><thead>${th('Fatura','Contratado','Recorrentes','Variável (est.)','Total previsto','Comprometido',...(temRec?['% da receita']:[]))}</thead><tbody>
+    ${pv.meses.map(x=>`<tr><td>${mesNomeLongo(x.m)}${x.real?' *':''}</td><td class="n">${R(x.parc,0)}</td><td class="n">${R(x.rec,0)}</td><td class="n">${R(x.vr,0)}</td><td class="n"><b>${R(x.total,0)}</b></td><td class="n">${x.total>0?Math.round((x.parc+x.rec)/x.total*100)+'%':'—'}</td>${temRec?`<td class="n">${x.receita>0?Math.round(x.total/x.receita*100)+'%':'—'}</td>`:''}</tr>`).join('')}</tbody></table>
+    <p class="rm-cap">Comprometido = parcelas + recorrentes sobre o total previsto: quanto da fatura já está definido antes de qualquer compra nova.</p>
+    <div class="rm-txt rm-box"><ul>${txt.map(x=>`<li>${x}</li>`).join('')}</ul></div>`;
+}
+
+// ---------- oportunidades de economia ----------
+// Só o gasto "variável" (sem parcelas já contratadas) pode ser reduzido: parcelas são compromisso fechado.
+const rmVarMap = fk => { const m = {}; rmPessoal(fk).filter(i=>i.pt<=1).forEach(i => { m[i.cat] = (m[i.cat]||0)+i.valor; }); return m; };
+const rmPrio = (anual, P) => anual >= P*0.5 ? 'Alta' : anual >= P*0.2 ? 'Média' : 'Baixa';
+function rmRecsMensal(ctx, L) {
+  const P = ctx.totPes, out = [], jaTem = new Set();
+  const vA = rmVarMap(ctx.fk), vT = ctx.tres.map(rmVarMap);
+  const subsV = L.subs.map(s => ({ ...s, a: vA[s.cat]||0, m3: vT.length ? vT.reduce((t,m)=>t+(m[s.cat]||0),0)/vT.length : null }));
+  subsV.forEach(s => {
+    if (RM_CREDITO.test(s.cat) && s.a > 0) { out.push({ cat:s.cat, situ:`${R(s.a,0)} em parcelamento de fatura/empréstimo no cartão — custo de crédito`, meta:'reduzir o uso de crédito parcelado', mensal:s.a, anual:s.a*12, prio:'Alta' }); jaTem.add(s.cat); return; }
+    if (s.m3 !== null && s.a > s.m3*1.10 && s.a - s.m3 >= Math.max(80, P*0.015)) { const e = s.a - s.m3; out.push({ cat:s.cat, situ:`${R(s.a,0)} contra média de ${R(s.m3,0)} nas 3 faturas anteriores (+${((s.a/s.m3-1)*100).toFixed(0)}%)`, meta:`voltar a ${R(s.m3,0)}`, mensal:e, anual:e*12, prio:rmPrio(e*12,P) }); jaTem.add(s.cat); }
+  });
+  subsV.filter(s => !jaTem.has(s.cat) && RM_DISCRI.test(s.cat) && s.a >= Math.max(150, P*0.03)).forEach(s => { const e = s.a*0.10; out.push({ cat:s.cat, situ:`categoria discricionária: ${rmPct(s.a,P)} do gasto pessoal (${R(s.a,0)})`, meta:`reduzir 10% → ${R(s.a-e,0)}`, mensal:e, anual:e*12, prio:rmPrio(e*12,P) }); });
+  return out.sort((a,b)=>b.anual-a.anual).slice(0,8);
+}
+function rmRecsAnual(X) {
+  const P = X.totPes, n = X.meses.length, out = [], jaTem = new Set();
+  const mv = X.meses.map(rmVarMap), catsV = {}; mv.forEach(m => Object.entries(m).forEach(([c,v]) => { catsV[c] = (catsV[c]||0)+v; }));
+  const tendV = X.k ? Object.keys(catsV).map(c => { const f = mv.slice(0,X.k).reduce((t,m)=>t+(m[c]||0),0)/X.k, l = mv.slice(-X.k).reduce((t,m)=>t+(m[c]||0),0)/X.k; const serie = mv.slice(-4).map(m=>m[c]||0); return { cat:c, ini:f, fim:l, d:l-f, cresc: serie.length===4 && serie[0]<serie[1] && serie[1]<serie[2] && serie[2]<serie[3] }; }) : [];
+  tendV.forEach(t => {
+    if (RM_CREDITO.test(t.cat) && X.cats[t.cat] > 0) { out.push({ cat:t.cat, situ:`${R(X.cats[t.cat],0)} no ano em parcelamento de fatura/empréstimo — custo de crédito`, meta:'reduzir o uso de crédito parcelado', mensal:X.cats[t.cat]/n, anual:X.cats[t.cat]/n*12, prio:'Alta' }); jaTem.add(t.cat); return; }
+    if (t.d >= Math.max(60, P/n*0.03)) { out.push({ cat:t.cat, situ:`média de ${R(t.ini,0)} no início do ano para ${R(t.fim,0)} no fim${t.cresc?' (subindo nas últimas 4 faturas)':''}`, meta:`voltar a ${R(t.ini,0)}/mês`, mensal:t.d, anual:t.d*12, prio:rmPrio(t.d*12,P/n*12) }); jaTem.add(t.cat); }
+  });
+  Object.keys(catsV).filter(c => !jaTem.has(c) && RM_DISCRI.test(c) && catsV[c]/n >= Math.max(150, P/n*0.03)).forEach(c => { const m = catsV[c]/n, e = m*0.10; out.push({ cat:c, situ:`categoria discricionária: ${rmPct(catsV[c],P)} do gasto pessoal (média ${R(m,0)}/mês)`, meta:`reduzir 10% → ${R(m-e,0)}/mês`, mensal:e, anual:e*12, prio:rmPrio(e*12,P/n*12) }); });
+  return out.sort((a,b)=>b.anual-a.anual).slice(0,8);
+}
+function rmRecHTML(recs, titulo, rec, P) {
+  const th = (...c) => `<tr>${c.map((x,i)=>`<th ${i>1?'class="n"':''}>${x}</th>`).join('')}</tr>`;
+  const cor = p => p==='Alta'?'#b3261e':p==='Média'?'#b36b00':'#666';
+  const totM = recs.reduce((t,r)=>t+r.mensal,0);
+  const ass = (rec||[]).filter(x => /Streaming|Anuidades/.test(x.cat) || (x.med >= 25 && !/^(Mercado|Comida na Rua|Carro) - /.test(x.cat)));
+  let h = `<h2>${titulo}</h2><p class="rm-cap">Metas calculadas com base nos seus lançamentos (só o gasto à vista/variável — parcelas já contratadas não entram): voltar à média recente nas categorias que subiram e reduzir 10% nas discricionárias (Comida na Rua, Pessoal, Lazer, Uber, Passagens, Presentes, Streaming). São sugestões para decidir, não obrigações.</p>`;
+  h += recs.length ? `<table class="rm-sm"><thead>${th('Prioridade','Categoria / situação','Meta','Economia/mês','Economia/ano')}</thead><tbody>
+    ${recs.map(r=>`<tr><td style="color:${cor(r.prio)};font-weight:bold">${r.prio}</td><td><b>${escH(rmCatNome(r.cat))}</b><div class="rm-ref">${escH(r.situ)}</div></td><td class="n">${escH(r.meta)}</td><td class="n">${R(r.mensal,0)}</td><td class="n">${R(r.anual,0)}</td></tr>`).join('')}
+    <tr class="total-row"><td colspan="3">Economia potencial somada (soma das metas acima)</td><td class="n">${R(totM,0)}</td><td class="n">${R(totM*12,0)}</td></tr></tbody></table>${P>0?`<p class="rm-cap">Equivale a ${rmPct(totM,P)} do gasto pessoal médio por fatura.</p>`:''}`
+    : `<div class="rm-box rm-cap">Nenhuma oportunidade clara de economia pelos critérios (nada subiu acima da média recente e não há discricionárias relevantes). Siga acompanhando.</div>`;
+  if (ass.length) h += `<div class="rm-box"><b>Assinaturas e recorrentes para rever</b><ul class="rm-txt">${ass.map(x=>`<li>${escH(x.desc)} — ${R(x.med)}/mês (<b>${R(x.med*12,0)}/ano</b>)</li>`).join('')}</ul><p class="rm-cap">Cancelar qualquer item acima economiza exatamente o valor anual indicado.</p></div>`;
+  return h;
+}
+
+// ---------- conclusão e diagnóstico ----------
+function rmConclusaoMensal(ctx, L, pv, recs) {
+  const P = ctx.totPes, r = ctx.refs, b = [];
+  const sinais = [r.ant, r.m3, r.ano].filter(v=>v!==null).map(v=>(P-v)/v);
+  const alto = sinais.length && sinais.every(s=>s>0.10), baixo = sinais.length && sinais.every(s=>s<-0.10);
+  const comport = !sinais.length ? 'Sem histórico para avaliar o comportamento.' : alto ? 'A fatura ficou <b>acima do seu padrão</b> nas três referências.' : baixo ? 'A fatura ficou <b>abaixo do seu padrão</b> nas três referências.' : 'Os sinais são <b>mistos</b>: a fatura está dentro da faixa do seu padrão ou varia conforme a referência.';
+  b.push(['Como foi o comportamento?', comport + (ctx.abertas.length?' Atenção: fatura ainda em aberto, valores parciais.':'')]);
+  const ref = r.m3 !== null ? r.m3 : r.ant;
+  const rcs = (D.receitas[ctx.fk]||[]).reduce((t,x)=>t+Number(x.valor||0),0);
+  const fc = rmForaCartao(ctx.fk), saidas = P + fc.totAv + fc.totFx;
+  b.push(['Gastei mais ou menos do que deveria?', (ref!==null ? `Frente à ${r.m3!==null?'média das 3 faturas anteriores':'fatura anterior'} (${R(ref,0)}), você gastou <b>${R(Math.abs(P-ref),0)} ${P>=ref?'a mais':'a menos'}</b>.` : 'Sem base de comparação.') + (rcs>0 ? ` Com as receitas lançadas em ${mesNomeLongo(ctx.fk)} (${R(rcs,0)}), cartão pessoal + Pix/débito + fixos (${R(saidas,0)}) ${rcs>=saidas?`deixam sobra de ${R(rcs-saidas,0)}`:`passam ${R(saidas-rcs,0)} da receita`}.` : ' (Sem receitas lançadas neste mês para medir a sobra.)')]);
+  const sub = L.subs.filter(s=>s.m3!==null).map(s=>({s,d:s.a-s.m3}));
+  const alta = sub.filter(x=>x.d>0).sort((a,c)=>c.d-a.d).slice(0,3), queda = sub.filter(x=>x.d<0).sort((a,c)=>a.d-c.d).slice(0,3);
+  b.push(['Quais categorias merecem maior atenção?', alta.length ? alta.map(x=>`${escH(rmCatNome(x.s.cat))} (+${R(x.d,0)} vs média)`).join('; ')+'.' : 'Nenhuma subiu em relação à média recente.']);
+  b.push(['Onde estou conseguindo economizar?', queda.length ? queda.map(x=>`${escH(rmCatNome(x.s.cat))} (−${R(-x.d,0)} vs média)`).join('; ')+'.' : 'Nenhuma categoria ficou abaixo da média recente.']);
+  const riscos = [];
+  if (pv.ok) { const pico = [...pv.meses].sort((a,c)=>c.total-a.total)[0]; if (pico.total > pv.refTot*1.15) riscos.push(`${mesNomeLongo(pico.m)} deve concentrar ${R(pico.total,0)} (+${((pico.total/pv.refTot-1)*100).toFixed(0)}% sobre a média recente)`); const c0 = pv.meses[0]; if (c0.total>0 && (c0.parc+c0.rec)/c0.total > 0.6) riscos.push(`${Math.round((c0.parc+c0.rec)/c0.total*100)}% da próxima fatura já está comprometida com parcelas e recorrentes`); }
+  if (L.subs.some(s=>RM_CREDITO.test(s.cat)&&s.a>0)) riscos.push('uso de parcelamento de fatura/empréstimo no cartão (custo de crédito)');
+  if (ctx.abertas.length) riscos.push('comparações ainda parciais enquanto a fatura não fecha');
+  b.push(['Principais riscos para os próximos meses', riscos.length ? riscos.join('; ')+'.' : 'Nenhum risco relevante identificado pelos critérios.']);
+  b.push(['Três principais mudanças que recomendo', recs.length ? '<ol style="margin:4px 0 0 18px;padding:0">'+recs.slice(0,3).map(x=>`<li><b>${escH(rmCatNome(x.cat))}</b>: ${escH(x.meta)} (economia de ${R(x.mensal,0)}/mês, ${R(x.anual,0)}/ano)</li>`).join('')+'</ol>' : 'Sem mudanças prioritárias neste mês.']);
+  const plano = recs.slice(0,3).map(x=>`Levar <b>${escH(rmCatNome(x.cat))}</b>: ${escH(x.meta)}.`);
+  plano.push('Revisar assinaturas e recorrentes listadas acima.'); plano.push('Conferir a próxima fatura com este relatório assim que ela fechar.');
+  return `<h2>10. Conclusão e diagnóstico financeiro</h2>${b.map(([q,a])=>`<div class="rm-box"><b>${q}</b><div style="margin-top:2px">${a}</div></div>`).join('')}<div class="rm-box"><b>Plano de ação</b><ol class="rm-txt" style="margin:4px 0 0 18px;padding:0">${plano.map(x=>`<li>${x}</li>`).join('')}</ol></div><p class="rm-cap">Diagnóstico gerado por regras sobre os lançamentos do app. Para uma análise mais qualitativa, me envie este relatório no chat.</p>`;
+}
+function rmConclusaoAnual(X, pv, recs) {
+  const P = X.totPes, n = X.meses.length, b = [];
+  b.push(['Como foi o comportamento no ano?', X.temAp ? `Nas ${X.pares.length} fatura(s) comparáveis, o gasto pessoal ${X.totPar>=X.totParAp?'subiu':'caiu'} <b>${Math.abs((X.totPar-X.totParAp)/X.totParAp*100).toFixed(0)}%</b> sobre ${X.ap} (${R(X.totPar,0)} contra ${R(X.totParAp,0)}).` : `Sem faturas de ${X.ap} para comparar; média de ${R(P/n,0)} por fatura em ${n} fatura(s).`]);
+  const sobe = X.tend.filter(t=>t.d>0).sort((a,c)=>c.d-a.d).slice(0,3), desce = X.tend.filter(t=>t.d<0).sort((a,c)=>a.d-c.d).slice(0,3);
+  b.push(['Onde estou perdendo o controle?', sobe.length ? sobe.map(t=>`${escH(rmCatNome(t.cat))} (de ${R(t.ini,0)} para ${R(t.fim,0)}/mês${t.cresc?', ↗ subindo':''})`).join('; ')+'.' : (X.k?'Nenhuma categoria cresceu de forma relevante.':'Dados insuficientes (menos de 4 faturas).')]);
+  b.push(['Onde estou melhorando?', desce.length ? desce.map(t=>`${escH(rmCatNome(t.cat))} (de ${R(t.ini,0)} para ${R(t.fim,0)}/mês)`).join('; ')+'.' : 'Nenhuma categoria caiu de forma relevante.']);
+  const riscos = []; if (pv.ok) { const pico = [...pv.meses].sort((a,c)=>c.total-a.total)[0]; if (pico.total > pv.refTot*1.15) riscos.push(`${mesNomeLongo(pico.m)} deve concentrar ${R(pico.total,0)}`); }
+  b.push(['Riscos para os próximos meses', riscos.length?riscos.join('; ')+'.':'Nenhum risco relevante identificado pelos critérios.']);
+  b.push(['Mudanças recomendadas para o próximo ano', recs.length ? '<ol style="margin:4px 0 0 18px;padding:0">'+recs.slice(0,3).map(x=>`<li><b>${escH(rmCatNome(x.cat))}</b>: ${escH(x.meta)} (economia de ${R(x.anual,0)}/ano)</li>`).join('')+'</ol>' : 'Sem mudanças prioritárias.']);
+  const tot = recs.reduce((t,r)=>t+r.mensal,0);
+  return `<h2>11. Diagnóstico financeiro e plano de redução para o próximo ano</h2>${b.map(([q,a])=>`<div class="rm-box"><b>${q}</b><div style="margin-top:2px">${a}</div></div>`).join('')}<div class="rm-box"><b>Plano de ação</b><ol class="rm-txt" style="margin:4px 0 0 18px;padding:0">${recs.slice(0,4).map(x=>`<li>Meta de <b>${escH(rmCatNome(x.cat))}</b>: ${escH(x.meta)} — economia ${R(x.anual,0)}/ano.</li>`).join('')}<li>Economia potencial somada das metas: <b>${R(tot*12,0)}/ano</b> (${R(tot,0)}/mês).</li><li>Rever assinaturas e acompanhar o relatório mensal a cada fatura fechada.</li></ol></div><p class="rm-cap">Diagnóstico gerado por regras sobre os lançamentos do app. Para uma análise mais qualitativa, me envie este relatório no chat.</p>`;
+}
+
+// ---------- relatório por categoria e período ----------
+function mesesRelOpts(deslocar) {
+  _rm = {};
+  const lim = mesMais(mesAtual(),1), ms = [...new Set([...rmTodosMeses().filter(m=>m<=lim), mesAtual()])].sort();
+  const alvo = mesMais(mesAtual(), deslocar);
+  const sel = ms.includes(alvo) ? alvo : (deslocar<0 ? ms[0] : ms[ms.length-1]);
+  return ms.slice().reverse().map(m=>`<option value="${m}" ${m===sel?'selected':''}>${mesNomeLongo(m)}</option>`).join('');
+}
+function rmCatSelOpts() {
+  return '<option value="all">Todas as categorias (gastos pessoais)</option>' +
+    CATEGORIAS.map(g => `<optgroup label="${escH(g.group)}"><option value="g:${escH(g.group)}">${escH(g.group)} — todas as subcategorias</option>${g.items.map(i=>`<option value="c:${escH(g.group+' - '+i)}">${escH(g.group)} › ${escH(i)}</option>`).join('')}</optgroup>`).join('');
+}
+function rmMesesRange(de, ate) { const out = []; let m = de; while (m <= ate && out.length < 36) { out.push(m); m = mesMais(m,1); } return out; }
+function rmHTMLCategoria(sel, de, ate, div) {
+  _rm = {};
+  if (de > ate) [de, ate] = [ate, de];
+  const meses = rmMesesRange(de, ate), nM = meses.length;
+  const [t, ...r] = String(sel||'all').split(':'), v = r.join(':');
+  const passa = i => t==='all' ? !i.reemb : t==='g' ? rmGrupo(i.cat)===v : t==='c' ? i.cat===v : true;
+  const rotulo = t==='all' ? 'Todas as categorias (gastos pessoais)' : t==='g' ? v+' — todas as subcategorias' : rmCatNome(v);
+  if (div === 'auto' || !div) div = t==='all' ? 'grupo' : t==='g' ? 'cat' : 'cartao';
+  const DIMS = { grupo:'categoria', cat:'subcategoria', cartao:'cartão' };
+  const chave = i => div==='grupo' ? rmGrupo(i.cat) : div==='cat' ? rmCatNome(i.cat).split(' › ').slice(1).join(' › ') || rmGrupo(i.cat) : (CARTOES[i.cartao]||{nome:i.cartao}).nome;
+  const porMes = meses.map(m => rmItens(m).filter(passa));
+  const tem = meses.map((m,i) => rmTem(m));
+  const totais = porMes.map(rmSoma), total = totais.reduce((a,b)=>a+b,0);
+  const mesesComDados = meses.filter((m,i)=>tem[i]).length || 1;
+  const ant = rmMesesRange(mesMais(de,-nM), mesMais(de,-1)), antTem = ant.some(rmTem);
+  const totAnt = ant.reduce((t,m)=>t+rmSoma(rmItens(m).filter(passa)),0);
+  const head = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${PDF_BASE_STYLE}${RM_STYLE}</style></head><body>`;
+  const ths = (...c) => `<tr>${c.map((x,i)=>`<th ${i?'class="n"':''}>${x}</th>`).join('')}</tr>`;
+  const kpi = (l,val,s) => `<div class="resumo-box"><div class="lbl">${l}</div><div class="val">${val}</div>${s?`<div class="lbl">${s}</div>`:''}</div>`;
+  if (!total) return head + `<div class="rm-capa"><h1>Relatório por categoria</h1><p class="sub">${escH(rotulo)} · faturas ${fmtFaturaCurta(de)} a ${fmtFaturaCurta(ate)}</p></div><div class="rm-warn">Nenhum lançamento nesta categoria no período.</div></body></html>`;
+  // séries por dimensão
+  const tot = {}; porMes.forEach(l => l.forEach(i => { const k = chave(i); tot[k] = (tot[k]||0)+i.valor; }));
+  const ord = Object.entries(tot).sort((a,b)=>b[1]-a[1]).map(x=>x[0]);
+  const PAL = ['#2f6f4f','#c98a1b','#3b6ea5','#b5483a','#7a5aa6','#2a9d9d','#9aa0a8'];
+  const corDe = (k,idx) => div==='cartao' ? rmCorCartao(Object.keys(CARTOES).find(c=>CARTOES[c].nome===k)||k) : PAL[Math.min(idx,6)];
+  const top = ord.slice(0,6), resto = ord.slice(6);
+  const series = top.map((k,idx)=>({k, cor:corDe(k,idx)})); if (resto.length) series.push({k:'Outras', cor:PAL[6]});
+  const cols = meses.map((m,i) => ({ label:fmtFaturaCurta(m), vazio:!tem[i], seg: series.map(s => ({ v: porMes[i].filter(x => s.k==='Outras' ? resto.includes(chave(x)) : chave(x)===s.k).reduce((a,x)=>a+x.valor,0), cor:s.cor })) }));
+  const media = total/mesesComDados;
+  const pico = meses.map((m,i)=>({m,v:totais[i],ok:tem[i]})).filter(x=>x.ok).sort((a,b)=>b.v-a.v), minimo = pico[pico.length-1];
+  const k = nM >= 6 ? 3 : nM >= 4 ? 2 : 0; const idxCom = meses.map((m,i)=>i).filter(i=>tem[i]);
+  const ini = k && idxCom.length>=2*k ? idxCom.slice(0,k).reduce((a,i)=>a+totais[i],0)/k : null, fim = k && idxCom.length>=2*k ? idxCom.slice(-k).reduce((a,i)=>a+totais[i],0)/k : null;
+  let h = `<div class="rm-capa"><h1>Relatório por categoria</h1><p class="sub">${perfilNomeRel()} · ${escH(rotulo)} · faturas de ${mesNomeLongo(de)} a ${mesNomeLongo(ate)} · Base: mês da fatura · Gerado em ${new Date().toLocaleString('pt-BR')}</p></div>`;
+  h += `<h2>Resumo do período</h2><div class="resumo-grid">${kpi('Total no período',R(total))}${kpi('Média por fatura',R(media,0),mesesComDados+' fatura(s) com dados')}${kpi('Maior fatura',R(pico[0].v,0),fmtFaturaCurta(pico[0].m))}${kpi('Menor fatura',R(minimo.v,0),fmtFaturaCurta(minimo.m))}</div>
+    <div class="resumo-grid">${kpi('vs período anterior ('+nM+' mes.)',antTem?rmTxtDelta(total,totAnt):'sem base',antTem?R(totAnt,0):'')}${kpi('Início × fim do período',ini!==null?rmTxtDelta(fim,ini):'dados insuficientes',ini!==null?`média ${R(ini,0)} → ${R(fim,0)}`:'')}</div>`;
+  h += `<h2>Evolução fatura a fatura <span style="font-weight:normal;font-size:11px">(por ${DIMS[div]})</span></h2><div class="rm-box">${rmSvgStack(cols,{H:240,linha:{v:media,label:'média '+R(media,0),esq:true}})}${rmLeg(series.map(s=>[s.cor,s.k]))}</div>
+    <table class="rm-sm"><thead>${ths('Fatura','Total','vs fatura anterior')}</thead><tbody>${meses.map((m,i)=>{ const a = i>0&&tem[i-1]?totais[i-1]:(rmTem(mesMais(m,-1))?rmSoma(rmItens(mesMais(m,-1)).filter(passa)):null); return `<tr><td>${mesNomeLongo(m)}</td><td class="n">${tem[i]?R(totais[i],0):'—'}</td><td class="n">${tem[i]?rmCelRef(totais[i],a):''}</td></tr>`; }).join('')}<tr class="total-row"><td>Total</td><td class="n">${R(total,0)}</td><td></td></tr></tbody></table>`;
+  h += `<h2>Por ${DIMS[div]}</h2><table class="rm-sm"><thead>${ths(DIMS[div][0].toUpperCase()+DIMS[div].slice(1),'Total','%','Média/fatura','Pico')}</thead><tbody>${ord.map(k=>{ const pm = meses.map((m,i)=>({m,v:porMes[i].filter(x=>chave(x)===k).reduce((a,x)=>a+x.valor,0)})).sort((a,b)=>b.v-a.v)[0]; return `<tr><td>${escH(k)}</td><td class="n">${R(tot[k],0)}</td><td class="n">${rmPct(tot[k],total)}</td><td class="n">${R(tot[k]/mesesComDados,0)}</td><td class="n">${fmtFaturaCurta(pm.m)} (${R(pm.v,0)})</td></tr>`; }).join('')}<tr class="total-row"><td>Total</td><td class="n">${R(total,0)}</td><td class="n">100%</td><td class="n">${R(media,0)}</td><td></td></tr></tbody></table>`;
+  if (div !== 'cartao') { const pc = {}; porMes.forEach(l=>l.forEach(i=>{ pc[i.cartao]=(pc[i.cartao]||0)+i.valor; })); h += `<h2>Por cartão</h2><table class="rm-sm"><thead>${ths('Cartão','Total','%')}</thead><tbody>${Object.entries(pc).sort((a,b)=>b[1]-a[1]).map(([k,x])=>`<tr><td><span style="color:${rmCorCartao(k)}">■</span> ${escH(CARTOES[k].nome)}</td><td class="n">${R(x,0)}</td><td class="n">${rmPct(x,total)}</td></tr>`).join('')}</tbody></table>`; }
+  const itens = porMes.flatMap((l,i)=>l.map(x=>({...x,fk:meses[i]}))).sort((a,b)=>b.data.localeCompare(a.data) || b.valor-a.valor), LIM = 150;
+  h += `<h2>Lançamentos do período</h2><p class="rm-cap">${itens.length} lançamento(s) (parcelas contam na fatura em que caem)${itens.length>LIM?`; mostrando os ${LIM} mais recentes`:''}.</p><table class="rm-sm"><thead>${ths('Data','Descrição','Cartão','Fatura','Valor')}</thead><tbody>${itens.slice(0,LIM).map(i=>`<tr><td>${fmtD(i.data)}</td><td>${escH(i.desc)}${i.pt>1?` <span class="rm-nd">(${i.pn}/${i.pt})</span>`:''}<div class="rm-ref">${escH(rmCatNome(i.cat))}</div></td><td class="n">${escH(CARTOES[i.cartao].nome.replace(/ \(.*/,''))}</td><td class="n">${fmtFaturaCurta(i.fk)}</td><td class="n">${R(i.valor)}</td></tr>`).join('')}<tr class="total-row"><td colspan="4">Total do período</td><td class="n">${R(total)}</td></tr></tbody></table>`;
+  h = h.replace(/<table/g,'<div class="rm-ov"><table').replace(/<\/table>/g,'</table></div>');
+  return head + h + '</body></html>';
+}
+function gerarPDFCategoria() {
+  const g = id => (document.getElementById(id)||{}).value;
+  imprimirHTML(rmHTMLCategoria(g('exp-cat'), g('exp-de'), g('exp-ate'), g('exp-div')));
+}
+
+function rmTotParc(pc, span) {
+  const lin = (lbl, l) => l.length ? `<tr class="total-row"><td colspan="3">${lbl}</td><td class="n">${R(l.reduce((t,p)=>t+p.noMes,0))}</td><td class="n">${l.reduce((t,p)=>t+p.restantes,0)}</td>${span===7?`<td></td><td class="n">${R(l.reduce((t,p)=>t+p.restanteValor,0))}</td>`:'<td></td>'}</tr>` : '';
+  const pes = pc.filter(p=>!p.reemb), reb = pc.filter(p=>p.reemb);
+  return lin(reb.length?'Total pessoal (parcelas desta fatura · restantes)':'Total (parcelas desta fatura · restantes)', pes) + lin('Total da loja (reembolsável)', reb);
+}
+function rmTotRec(rec, comAtual) {
+  if (!rec.length) return '';
+  const med = rec.reduce((t,x)=>t+x.med,0), at = rec.reduce((t,x)=>t+x.atual,0);
+  return comAtual ? `<tr class="total-row"><td colspan="3">Total recorrentes</td><td class="n">${R(med)}</td><td class="n">${R(at)}</td><td class="n">${R(med*12,0)}</td></tr>` : `<tr class="total-row"><td colspan="2">Total recorrentes</td><td class="n">${R(med)}</td><td class="n">${R(med*12,0)}</td></tr>`;
+}
 // ---------- HTML do relatório mensal ----------
 const RM_STYLE = `
   .rm-up{color:#b3261e;font-weight:bold;white-space:nowrap}.rm-dn{color:#1b7a3d;font-weight:bold;white-space:nowrap}.rm-nd{color:#888}.rm-ref{color:#666;font-size:9px}
@@ -3403,18 +3610,20 @@ function rmHTMLMensal(fk) {
   // 6. parcelamentos e recorrentes
   const pc = rmParcelamentos(fk), pcPes = pc.filter(p=>!p.reemb), pcReb = pc.filter(p=>p.reemb), comp6 = rmCompromissos(fk,6), rec = rmRecorrentes(fk);
   h += `<h2>6. Parcelamentos e despesas recorrentes</h2><div class="resumo-grid">${kpi('Parcelas pessoais na fatura',R(rmSoma(pcPes.map(p=>({valor:p.noMes})))),pcPes.filter(p=>p.noMes>0).length+' parcelamento(s)')}${kpi('Ainda a pagar (pessoal)',R(rmSoma(pcPes.map(p=>({valor:p.restanteValor})))),'após esta fatura')}${kpi('Recorrentes (média mensal)',R(rmSoma(rec.map(x=>({valor:x.med})))),rec.length+' item(ns)')}</div>
-    <div class="rm-box"><b>Parcelas já contratadas nas próximas faturas</b> <span class="rm-cap">(só pessoais; novas compras não incluídas)</span>${rmSvgStack(comp6.map((c,i)=>({label:fmtFaturaCurta(c.m),destaque:i===0,seg:Object.keys(c.por).map(k=>({v:c.por[k],cor:rmCorCartao(k)}))})),{H:200})}${rmLegCartoes([...new Set(comp6.flatMap(c=>Object.keys(c.por)))])}</div>
+    <div class="rm-box"><b>Parcelas já contratadas nas próximas faturas</b> <span class="rm-cap">(só pessoais; novas compras não incluídas)</span>${rmSvgStack(comp6.map((c,i)=>({label:fmtFaturaCurta(c.m),destaque:i===0,seg:Object.keys(c.por).map(k=>({v:c.por[k],cor:rmCorCartao(k)}))})),{H:200,pct:true})}${rmLegCartoes([...new Set(comp6.flatMap(c=>Object.keys(c.por)))])}</div>
     <table class="rm-sm"><thead>${ths('Parcelamento','Cartão','Parcela','Valor parcela','Restam','Termina','A pagar após')}</thead><tbody>
-    ${pc.map(p=>`<tr><td>${escH(p.desc)}${p.reemb?' <span class="rm-nd">(loja)</span>':''}</td><td>${escH(CARTOES[p.cartao].nome.replace(/ \(.*/,''))}</td><td class="n">${p.num?p.num+'/'+p.tot:'—'}</td><td class="n">${R(p.val)}</td><td class="n">${p.restantes}</td><td class="n">${fmtFaturaCurta(p.fim)}</td><td class="n">${R(p.restanteValor)}</td></tr>`).join('')||'<tr><td colspan="7" class="rm-nd">Nenhum parcelamento ativo.</td></tr>'}</tbody></table>
+    ${pc.map(p=>`<tr><td>${escH(p.desc)}${p.reemb?' <span class="rm-nd">(loja)</span>':''}</td><td>${escH(CARTOES[p.cartao].nome.replace(/ \(.*/,''))}</td><td class="n">${p.num?p.num+'/'+p.tot:'—'}</td><td class="n">${R(p.val)}</td><td class="n">${p.restantes}</td><td class="n">${fmtFaturaCurta(p.fim)}</td><td class="n">${R(p.restanteValor)}</td></tr>`).join('')||'<tr><td colspan="7" class="rm-nd">Nenhum parcelamento ativo.</td></tr>'}${rmTotParc(pc,7)}</tbody></table>
     <table class="rm-sm rm-box"><thead>${ths('Recorrentes / assinaturas','Cartão','Meses vistos','Valor médio','Atual','Por ano')}</thead><tbody>
-    ${rec.map(x=>`<tr><td>${escH(x.desc)} <span class="rm-nd">(${escH(rmCatNome(x.cat))})</span></td><td>${escH(CARTOES[x.cartao].nome.replace(/ \(.*/,''))}</td><td class="n">${x.meses}</td><td class="n">${R(x.med)}</td><td class="n">${R(x.atual)}</td><td class="n">${R(x.med*12,0)}</td></tr>`).join('')||'<tr><td colspan="6" class="rm-nd">Nenhuma despesa recorrente identificada (mesmo nome em 3+ faturas, com valor praticamente igual).</td></tr>'}</tbody></table>`;
+    ${rec.map(x=>`<tr><td>${escH(x.desc)} <span class="rm-nd">(${escH(rmCatNome(x.cat))})</span></td><td>${escH(CARTOES[x.cartao].nome.replace(/ \(.*/,''))}</td><td class="n">${x.meses}</td><td class="n">${R(x.med)}</td><td class="n">${R(x.atual)}</td><td class="n">${R(x.med*12,0)}</td></tr>`).join('')||'<tr><td colspan="6" class="rm-nd">Nenhuma despesa recorrente identificada (mesmo nome em 3+ faturas, com valor praticamente igual).</td></tr>'}${rmTotRec(rec,true)}</tbody></table>`;
   // 7. fora do cartão
   const fc = rmForaCartao(fk);
   h += `<h2>7. Fora do cartão (Pix, débito e contas fixas)</h2><p class="rm-cap">Valores pagos direto da conta, por mês-calendário de ${mesNomeLongo(fk)} — não fazem parte da análise por fatura acima.</p>
     <div class="resumo-grid">${kpi('Pix / débito',R(fc.totAv),fc.nAv+' lançamento(s)')}${kpi('Fixos (Pix/boleto)',R(fc.totFx),fc.fx.length?(fc.fx.some(f=>!f.conf)?'inclui estimados':'confirmados'):'nenhum no mês')}${kpi('Fora do cartão',R(fc.totAv+fc.totFx))}</div>
     ${Object.keys(fc.porCat).length?`<table class="rm-sm rm-box"><thead>${ths('Pix / débito por categoria','Valor')}</thead><tbody>${Object.entries(fc.porCat).sort((a,b)=>b[1]-a[1]).map(([c,v])=>`<tr><td>${escH(rmCatNome(c))}</td><td class="n">${R(v)}</td></tr>`).join('')}</tbody></table>`:''}
     ${fc.fx.length?`<table class="rm-sm rm-box"><thead>${ths('Contas fixas','Valor')}</thead><tbody>${fc.fx.map(f=>`<tr><td>${escH(f.desc)}</td><td class="n">${R(f.valor)}${f.conf?'':' <span class="rm-nd">(est.)</span>'}</td></tr>`).join('')}</tbody></table>`:''}
-    <p class="rm-cap" style="margin-top:12px">Tabelas largas: arraste para o lado na tela (no PDF aparecem inteiras). Previsão dos próximos 6 meses, recomendações de economia e conclusão: próxima etapa.</p>`;
+    <p class="rm-cap" style="margin-top:12px">Tabelas largas: arraste para o lado na tela (no PDF aparecem inteiras).</p>`;
+  const pv = rmPrevisao(fk), recs = rmRecsMensal(ctx,L);
+  h += rmPrevHTML(pv,'8. Previsão financeira dos próximos 6 meses') + rmRecHTML(recs,'9. Recomendações e oportunidades de economia', rec, P) + rmConclusaoMensal(ctx,L,pv,recs);
   h = h.replace(/<table/g,'<div class="rm-ov"><table').replace(/<\/table>/g,'</table></div>');
   return `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${PDF_BASE_STYLE}${RM_STYLE}</style></head><body>${h}</body></html>`;
 }
@@ -3538,10 +3747,12 @@ function rmHTMLAnual(ano) {
   const b = X.base, pc = rmParcelamentos(b).filter(p=>!p.reemb), comp6 = rmCompromissos(b,6), rec = rmRecorrentes(b);
   h += `<h2>8. Parcelamentos e despesas recorrentes <span style="font-weight:normal;font-size:11px">(situação em ${mesNomeLongo(b)})</span></h2>
     <div class="resumo-grid">${kpi('Parcelas na fatura',R(pc.reduce((t,p)=>t+p.noMes,0)),pc.filter(p=>p.noMes>0).length+' parcelamento(s)')}${kpi('Ainda a pagar',R(pc.reduce((t,p)=>t+p.restanteValor,0)),'após essa fatura')}${kpi('Recorrentes (média mensal)',R(rec.reduce((t,x)=>t+x.med,0)),rec.length+' item(ns)')}</div>
-    <div class="rm-box"><b>Parcelas já contratadas nas próximas faturas</b>${rmSvgStack(comp6.map((c,i)=>({label:fmtFaturaCurta(c.m),destaque:i===0,seg:Object.keys(c.por).map(k=>({v:c.por[k],cor:rmCorCartao(k)}))})),{H:190})}${rmLegCartoes([...new Set(comp6.flatMap(c=>Object.keys(c.por)))])}</div>
-    <table class="rm-sm rm-box"><thead>${ths('Parcelamento','Cartão','Parcela','Valor','Restam','Termina')}</thead><tbody>${pc.map(p=>`<tr><td>${escH(p.desc)}</td><td>${escH(CARTOES[p.cartao].nome.replace(/ \(.*/,''))}</td><td class="n">${p.num?p.num+'/'+p.tot:'—'}</td><td class="n">${R(p.val)}</td><td class="n">${p.restantes}</td><td class="n">${fmtFaturaCurta(p.fim)}</td></tr>`).join('')||'<tr><td colspan="6" class="rm-nd">Nenhum parcelamento ativo.</td></tr>'}</tbody></table>
-    <table class="rm-sm rm-box"><thead>${ths('Recorrentes / assinaturas','Cartão','Valor médio','Por ano')}</thead><tbody>${rec.map(x=>`<tr><td>${escH(x.desc)}</td><td>${escH(CARTOES[x.cartao].nome.replace(/ \(.*/,''))}</td><td class="n">${R(x.med)}</td><td class="n">${R(x.med*12,0)}</td></tr>`).join('')||'<tr><td colspan="4" class="rm-nd">Nenhuma despesa recorrente identificada.</td></tr>'}</tbody></table>
-    <p class="rm-cap" style="margin-top:12px">Projeção de 6 meses, oportunidades de economia e diagnóstico: próxima etapa.</p>`;
+    <div class="rm-box"><b>Parcelas já contratadas nas próximas faturas</b>${rmSvgStack(comp6.map((c,i)=>({label:fmtFaturaCurta(c.m),destaque:i===0,seg:Object.keys(c.por).map(k=>({v:c.por[k],cor:rmCorCartao(k)}))})),{H:190,pct:true})}${rmLegCartoes([...new Set(comp6.flatMap(c=>Object.keys(c.por)))])}</div>
+    <table class="rm-sm rm-box"><thead>${ths('Parcelamento','Cartão','Parcela','Valor','Restam','Termina')}</thead><tbody>${pc.map(p=>`<tr><td>${escH(p.desc)}</td><td>${escH(CARTOES[p.cartao].nome.replace(/ \(.*/,''))}</td><td class="n">${p.num?p.num+'/'+p.tot:'—'}</td><td class="n">${R(p.val)}</td><td class="n">${p.restantes}</td><td class="n">${fmtFaturaCurta(p.fim)}</td></tr>`).join('')||'<tr><td colspan="6" class="rm-nd">Nenhum parcelamento ativo.</td></tr>'}${rmTotParc(pc,6)}</tbody></table>
+    <table class="rm-sm rm-box"><thead>${ths('Recorrentes / assinaturas','Cartão','Valor médio','Por ano')}</thead><tbody>${rec.map(x=>`<tr><td>${escH(x.desc)}</td><td>${escH(CARTOES[x.cartao].nome.replace(/ \(.*/,''))}</td><td class="n">${R(x.med)}</td><td class="n">${R(x.med*12,0)}</td></tr>`).join('')||'<tr><td colspan="4" class="rm-nd">Nenhuma despesa recorrente identificada.</td></tr>'}${rmTotRec(rec,false)}</tbody></table>
+    `;
+  const pvA = rmPrevisao(b), recsA = rmRecsAnual(X);
+  h += rmPrevHTML(pvA,'9. Projeção financeira para os próximos 6 meses') + rmRecHTML(recsA,'10. Principais oportunidades de economia', rec, P/n) + rmConclusaoAnual(X,pvA,recsA);
   h = h.replace(/<table/g,'<div class="rm-ov"><table').replace(/<\/table>/g,'</table></div>');
   return head + h + '</body></html>';
 }
